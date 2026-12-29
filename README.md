@@ -197,6 +197,8 @@ npx gitpick https://codeberg.org/owner/repo -i
 
 Navigate with arrow keys, `space` to select, `enter` to expand a folder or preview a file, `.` to select all, `c` to confirm, `q` to quit. File previews come with syntax highlighting for 38 languages. Works with GitHub, GitLab, Bitbucket, Codeberg, public and private repos.
 
+Point `-i` at a single file (`owner/repo/blob/main/path/to/file`) and there is nothing to browse - GitPick says so and picks that file directly.
+
 ### Pick from a local folder
 
 Interactive mode also works on any folder already on your machine, so you can use GitPick as a local file cherry-picker:
@@ -345,7 +347,7 @@ Check out more projects at [github.com/nrjdalal](https://github.com/nrjdalal)
 - [tiged](https://github.com/tiged/tiged) - community driven fork of degit
 - [giget](https://github.com/unjs/giget) - alternative approach
 
-[![Star History Chart](https://api.star-history.com/svg?repos=nrjdalal/gitpick,tiged/tiged,unjs/giget&type=timeline&logscale&legend=top-left)](https://www.star-history.com/#nrjdalal/gitpick&tiged/tiged&unjs/giget&type=timeline&logscale&legend=top-left)
+[![Star History Chart](https://star-history.dera.page/svg?repos=nrjdalal/gitpick,tiged/tiged,unjs/giget&type=timeline&logscale&legend=top-left)](https://star-history.dera.page/#nrjdalal/gitpick&tiged/tiged&unjs/giget&type=timeline&logscale&legend=top-left)
 
 ## 🤝 Contributing
 
