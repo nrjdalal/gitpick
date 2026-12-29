@@ -12,6 +12,7 @@ import { cloneAction } from "@/utils/clone-action"
 import { clearLinks, copyTree, createCopyContext, makeLinks } from "@/utils/copy-dir"
 import { initGitRepo } from "@/utils/init-git-repo"
 import { type TreeEntry, interactivePicker } from "@/utils/interactive-picker"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
 import { parseTimeString } from "@/utils/parse-time-string"
 import { OUTSIDE_MESSAGE, isUnreadable, linkType, resolveInside } from "@/utils/resolve-inside"
 import { cloneShallowOrFull, reanchorIfPathMissing } from "@/utils/resolve-ref"
@@ -281,12 +282,21 @@ const main = async () => {
 
       const entries: TreeEntry[] = []
 
-      // Try git ls-files first (respects .gitignore)
+      // Try git ls-files first (respects .gitignore). `core.fsmonitor` in a repo's
+      // settings can name a program, and a list of files does not need it.
       let usedGit = false
       try {
         const result = await spawn(
           "git",
-          ["ls-files", "--cached", "--others", "--exclude-standard"],
+          [
+            ...NO_BARE_REPO,
+            "-c",
+            "core.fsmonitor=false",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+          ],
           {
             cwd: resolvedSource,
           },

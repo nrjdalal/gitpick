@@ -1,16 +1,20 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test"
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 import { getDefaultBranch } from "../bin/utils/get-default-branch"
+import { NO_BARE_REPO } from "../bin/utils/no-bare-repo"
 import { cloneShallowOrFull, reanchorIfPathMissing } from "../bin/utils/resolve-ref"
 
 const CLI = ["node", resolve("dist/index.mjs")]
 const POSIX = process.platform !== "win32"
 const TOKEN = "made-up-token"
 const address = (name: string) => `https://${TOKEN}=@github.com/owner/${name}.git`
+
+// git and the terminal take their time on some systems.
+setDefaultTimeout(60000)
 
 let root: string
 let tmp: string
@@ -57,6 +61,7 @@ const given = () => {
 }
 const call = (name: string) => [
   name,
+  ...(name === "ls-remote" ? NO_BARE_REPO : []),
   "-c",
   `url.https://${TOKEN}%3D@github.com/owner/.insteadOf=https://github.com/owner/`,
   "https://github.com/owner/repo.git",
@@ -184,6 +189,7 @@ describe.skipIf(!POSIX)("--interactive", () => {
     proc.kill()
     await proc.exited
     expect(screen).not.toContain(TOKEN)
-    expect(fs.readdirSync(tmp)).toEqual([])
-  }, 20000)
+    // Apple's git keeps a cache there.
+    expect(fs.readdirSync(tmp).filter((name) => name !== "xcrun_db")).toEqual([])
+  })
 })

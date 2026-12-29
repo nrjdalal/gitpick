@@ -9,6 +9,7 @@ import { activeTempPaths } from "@/utils/cleanup"
 import { clearLinks, copyDir, createCopyContext } from "@/utils/copy-dir"
 import { elapsedSeconds } from "@/utils/elapsed"
 import { fetchTarball } from "@/utils/fetch-tarball"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
 import { fetchRawBlob } from "@/utils/raw-blob"
 import { OUTSIDE_MESSAGE, resolveInside } from "@/utils/resolve-inside"
 import { cloneShallowOrFull, reanchorIfPathMissing } from "@/utils/resolve-ref"
@@ -64,7 +65,7 @@ export const cloneAction = async (
   const verbose = options.verbose && !silent
 
   if (process.platform === "win32") {
-    await spawn("git", ["config", "--global", "core.longpaths", "true"])
+    await spawn("git", [...NO_BARE_REPO, "config", "--global", "core.longpaths", "true"])
   }
 
   const displayUrl = `https://${config.host}/${config.owner}/${config.repository}.git`

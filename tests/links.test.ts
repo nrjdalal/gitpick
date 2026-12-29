@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test"
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import { tmpdir } from "node:os"
@@ -13,11 +13,16 @@ const CLI = ["node", resolve("dist/index.mjs")]
 const POSIX = process.platform !== "win32"
 const OUTSIDE = "This link leads outside the repo"
 
+// git and the terminal take their time on some systems.
+setDefaultTimeout(60000)
+
 let root: string
 let beside: string
 let env: Record<string, string>
 let count = 0
 const target = () => join(root, "picks", String(count++))
+// What a pick leaves in the temp folder, without the cache that Apple's git keeps there.
+const leftOver = () => fs.readdirSync(join(root, "tmp")).filter((name) => name !== "xcrun_db")
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, env: { ...process.env, ...env }, stdio: "pipe" }).toString()
@@ -145,7 +150,7 @@ describe.skipIf(!POSIX)("a pick that is a link", () => {
     expect(exitCode).toBe(1)
     expect(output).toContain(OUTSIDE)
     expect(fs.existsSync(t)).toBe(false)
-    expect(fs.readdirSync(join(root, "tmp"))).toEqual([])
+    expect(leftOver()).toEqual([])
   })
 })
 
@@ -221,7 +226,10 @@ describe.skipIf(!POSIX)("--interactive", () => {
       await drawn(0)
       proc.kill()
     }
-    return { exitCode: await proc.exited, screen }
+    const exitCode = await proc.exited
+    // The terminal can still hold text when the process has ended.
+    for (let seen = -1; seen !== screen.length; await Bun.sleep(50)) seen = screen.length
+    return { exitCode, screen }
   }
 
   it("copies the picks in the repo and skips a link that leads outside", async () => {
@@ -234,7 +242,7 @@ describe.skipIf(!POSIX)("--interactive", () => {
       expect(screen).toContain(`Warning: skipped ${link}, it leads outside the repo`)
       expect(fs.existsSync(join(t, link))).toBe(false)
     }
-  }, 20000)
+  })
 
   it.skipIf(process.platform !== "linux")(
     "skips a link that goes on to a name that is not valid UTF-8",
@@ -253,20 +261,19 @@ describe.skipIf(!POSIX)("--interactive", () => {
       const all = await pick(["owner/bytes/tree/main", target()], ["q"])
       expect(all.screen).toContain("(3 entries)")
     },
-    20000,
   )
 
   it("follows a link out of the picked folder when it stays in the repo", async () => {
     const t = target()
     await pick(["owner/repo/tree/main/folder", t], [".", "c"])
     expect(fs.readFileSync(join(t, "up.txt"), "utf8")).toBe("file")
-  }, 20000)
+  })
 
   it("reads a .gitpickignore link out of the picked folder", async () => {
     const t = target()
     await pick(["owner/repo/tree/main/ruled", t], [".", "c"])
     expect(fs.readdirSync(t)).toEqual(["a.md"])
-  }, 20000)
+  })
 
   it.each(["with git", "without git"])(
     "keeps the links of a local folder %s, and marks one to its own folder alone",
@@ -282,7 +289,6 @@ describe.skipIf(!POSIX)("--interactive", () => {
       expect(fs.readlinkSync(join(t, "indir"))).toBe("folder")
       expect(fs.readlinkSync(join(t, "outdir"))).toBe(links.outdir)
     },
-    20000,
   )
 
   it.skipIf(process.platform !== "linux")(
@@ -299,14 +305,13 @@ describe.skipIf(!POSIX)("--interactive", () => {
       expect(screen).not.toContain("note.txt")
       expect(screen).not.toContain("\ufffd")
     },
-    20000,
   )
 
   it("marks a link to a folder of the repo alone", async () => {
     const { screen } = await pick(["owner/repo/tree/main", target()], ["q"])
     expect(plain(screen)).toContain("indir -> folder/")
     expect(screen).not.toContain(`${join(beside, "folder")}/`)
-  }, 20000)
+  })
 
   it("stops when the picked folder is a link that leads outside", async () => {
     const t = target()
@@ -314,8 +319,8 @@ describe.skipIf(!POSIX)("--interactive", () => {
     expect(exitCode).toBe(1)
     expect(screen).toContain(OUTSIDE)
     expect(fs.existsSync(t)).toBe(false)
-    expect(fs.readdirSync(join(root, "tmp"))).toEqual([])
-  }, 20000)
+    expect(leftOver()).toEqual([])
+  })
 
   it.each(["in.txt", "in-two.txt", "folder/up.txt"])(
     "copies the file that %s leads to",
@@ -329,7 +334,7 @@ describe.skipIf(!POSIX)("--interactive", () => {
       expect(screen).toContain("Copied 1 file")
       expect(fs.lstatSync(join(t, "out.txt")).isFile()).toBe(true)
       expect(fs.readFileSync(join(t, "out.txt"), "utf8")).toBe("file")
-      expect(fs.readdirSync(join(root, "tmp"))).toEqual([])
+      expect(leftOver()).toEqual([])
     },
   )
 
@@ -344,7 +349,7 @@ describe.skipIf(!POSIX)("--interactive", () => {
       expect(exitCode).toBe(1)
       expect(screen).toContain(OUTSIDE)
       expect(fs.existsSync(t)).toBe(false)
-      expect(fs.readdirSync(join(root, "tmp"))).toEqual([])
+      expect(leftOver()).toEqual([])
     },
   )
 
@@ -360,13 +365,13 @@ describe.skipIf(!POSIX)("--interactive", () => {
     const screen = await preview("j", "j")
     expect(screen).toContain("(unable to read file)")
     expect(screen).not.toContain("a note that is beside the repo")
-  }, 20000)
+  })
 
   it("previews a link out of the picked folder when it stays in the repo", async () => {
     makeRepo("shared", { "z.txt": "text of the file" }, { "sub/a.txt": "../z.txt" })
     const { screen } = await pick(["owner/shared/tree/main/sub", target()], ["j", "\r", "q", "q"])
     expect(screen).toContain("text of the file")
-  }, 20000)
+  })
 })
 
 describe("symlink() always gets a type", () => {

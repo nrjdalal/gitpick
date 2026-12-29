@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { linkType, resolveInside } from "../bin/utils/resolve-inside"
 
-// A link to an absolute or odd target is made on POSIX alone: the rules read its text only.
+// A link to an odd target is made on POSIX alone: the rules read its text only.
 const POSIX = process.platform !== "win32"
 
 let top: string

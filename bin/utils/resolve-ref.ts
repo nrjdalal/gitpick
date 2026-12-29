@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import spawn from "@/external/nano-spawn"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
 import { resolveInside } from "@/utils/resolve-inside"
 import { splitToken } from "@/utils/split-token"
 
@@ -58,7 +59,14 @@ const localRefs = async (repoDir: string): Promise<Set<string>> => {
 // peeled line — strip that suffix so the tag name matches.
 const remoteRefs = async (repoUrl: string): Promise<Set<string>> => {
   const { url, auth } = splitToken(repoUrl)
-  const { stdout } = await spawn("git", [...auth, "ls-remote", "--heads", "--tags", url])
+  const { stdout } = await spawn("git", [
+    ...NO_BARE_REPO,
+    ...auth,
+    "ls-remote",
+    "--heads",
+    "--tags",
+    url,
+  ])
 
   const refs = new Set<string>()
   for (const line of stdout.split("\n")) {
