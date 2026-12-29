@@ -166,6 +166,15 @@ const copySelected = async (
   return copied
 }
 
+const fail = (err: unknown) => {
+  if (err instanceof Error) {
+    console.log(bold(`\n${red("Error: ")}`) + err.message)
+  } else {
+    console.log(bold(`${red("\nUnexpected Error: ")}`) + JSON.stringify(err, null, 2))
+  }
+  process.exit(1)
+}
+
 const main = async () => {
   scheduleUpdateCheck()
 
@@ -734,6 +743,8 @@ const main = async () => {
         try {
           await cloneAction(config, options, targetPath, ownName)
           if (options.tree) await renderTree(targetPath)
+        } catch (err) {
+          fail(err)
         } finally {
           running = false
         }
@@ -746,12 +757,7 @@ const main = async () => {
       process.exit(0)
     }
   } catch (err) {
-    if (err instanceof Error) {
-      console.log(bold(`\n${red("Error: ")}`) + err.message)
-    } else {
-      console.log(bold(`${red("\nUnexpected Error: ")}`) + JSON.stringify(err, null, 2))
-    }
-    process.exit(1)
+    fail(err)
   }
 }
 

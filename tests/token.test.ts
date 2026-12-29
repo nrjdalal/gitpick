@@ -168,6 +168,33 @@ describe("the output of a pick that fails", () => {
     expect(log).not.toContain("remote-https")
     expect(output).not.toContain(TOKEN)
   })
+
+  // The stand-in for git makes the first clone, and refuses every later one as git
+  // does when the host no longer takes the token.
+  it.skipIf(!POSIX)("holds no token for a later --watch sync", async () => {
+    const bin = join(root, "bin")
+    const refuse = `echo "fatal: could not read Password for 'https://${TOKEN}=@github.com'" >&2; exit 128`
+    const lines = [
+      "#!/bin/sh",
+      `case "$*" in *clone*) if [ -e '${bin}/one' ]; then ${refuse}; fi; touch '${bin}/one' ;; esac`,
+      `exec '${Bun.which("git")}' "$@"`,
+    ]
+    fs.mkdirSync(bin)
+    fs.writeFileSync(join(bin, "git"), lines.join("\n"), { mode: 0o755 })
+    const at = `https://${TOKEN}=@github.com/owner/repo/tree/main/folder`
+    const to = target()
+    const proc = Bun.spawn([...CLI, at, to, "--watch", "1s"], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const output =
+      (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text())
+    expect(await proc.exited).toBe(1)
+    expect(fs.readFileSync(join(to, "file.txt"), "utf8")).toBe("repo")
+    expect(output).not.toContain(TOKEN)
+    expect(Bun.stripANSI(output)).toMatch(/\nError: Command failed with exit code 128: git .*\n$/)
+  })
 })
 
 describe.skipIf(!POSIX)("--interactive", () => {
