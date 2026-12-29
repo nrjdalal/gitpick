@@ -10,6 +10,7 @@ on:
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
 permissions:
+  actions: read
   id-token: write
   contents: write
   statuses: write
@@ -46,6 +47,16 @@ jobs:
     needs: [test]
     runs-on: ubuntu-latest
     steps:
+      # GitHub counts a test job that got no machine as a success in needs.test.result
+      - name: Check that every test job passed
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | startswith("test (")) | .conclusion] | length > 0 and all(. == "success")' \
+            | grep -qx true
+
       - name: Checkout Repository
         uses: actions/checkout@v6
         with:
