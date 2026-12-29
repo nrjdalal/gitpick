@@ -199,10 +199,11 @@ export const extractTarGz = async (
 
   // Links come last, when every folder and file is in place, so no entry is
   // written through one. A link whose name is taken (on a case-insensitive disk,
-  // "A" beside "a") is skipped with the warning.
+  // "A" beside "a") is skipped with the warning. The type is a stand-in;
+  // copy-dir picks the right one for the final link.
   for (const { rel, linkname, outPath } of links) {
     try {
-      await fs.promises.symlink(linkname, outPath)
+      await fs.promises.symlink(linkname, outPath, "file")
       symlinks++
     } catch {
       // Match copy-dir: warn on a failed symlink (e.g. Windows) but keep going.

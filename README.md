@@ -199,6 +199,8 @@ Navigate with arrow keys, `space` to select, `enter` to expand a folder or previ
 
 Point `-i` at a single file (`owner/repo/blob/main/path/to/file`) and there is nothing to browse - GitPick says so and picks that file directly.
 
+`-i` follows a picked symlink only when it stays inside the repo. One that leads outside is skipped with a warning, or stops the pick when you point `-i` straight at it.
+
 ### Pick from a local folder
 
 Interactive mode also works on any folder already on your machine, so you can use GitPick as a local file cherry-picker:

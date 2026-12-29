@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import spawn from "@/external/nano-spawn"
+import { resolveInside } from "@/utils/resolve-inside"
 
 type RefConfig = { branch: string; path: string; refSegments?: string[] }
 
@@ -166,7 +167,7 @@ export const reanchorIfPathMissing = async (
 ): Promise<"shallow" | "full" | null> => {
   if (strategy === "full") return null
   if (!config.refSegments || config.refSegments.length <= 1) return null
-  if (fs.existsSync(path.join(tempDir, config.path))) return null
+  if (fs.existsSync(resolveInside(tempDir, path.join(tempDir, config.path)) ?? "")) return null
   if (!(await isDetachedHead(tempDir))) return null
 
   const resolved = await resolveRefFromRemote(repoUrl, config.refSegments)

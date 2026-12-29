@@ -12,6 +12,7 @@ import { copyDir, createCopyContext } from "@/utils/copy-dir"
 import { initGitRepo } from "@/utils/init-git-repo"
 import { type TreeEntry, interactivePicker } from "@/utils/interactive-picker"
 import { parseTimeString } from "@/utils/parse-time-string"
+import { OUTSIDE_MESSAGE, isUnreadable, linkType, resolveInside } from "@/utils/resolve-inside"
 import { cloneShallowOrFull, reanchorIfPathMissing } from "@/utils/resolve-ref"
 import { tempName } from "@/utils/temp-name"
 import { configFromUrl } from "@/utils/transform-url"
@@ -79,7 +80,7 @@ const displayPath = (targetPath: string) => {
   return targetPath
 }
 
-const printTree = async (dir: string, prefix = "") => {
+const printTree = async (dir: string, prefix = "", root = dir) => {
   const entries = (await fs.promises.readdir(dir, { withFileTypes: true }))
     .filter((e) => e.name !== ".git")
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
@@ -92,16 +93,13 @@ const printTree = async (dir: string, prefix = "") => {
 
     if (entry.isSymbolicLink()) {
       const linkTarget = await fs.promises.readlink(entryPath)
-      let resolvedIsDir = false
-      try {
-        resolvedIsDir = fs.statSync(entryPath).isDirectory()
-      } catch {}
+      const resolvedIsDir = linkType(root, entryPath) === "dir"
       process.stdout.write(
         `${prefix}${connector}${yellow(entry.name)} -> ${resolvedIsDir ? cyan(linkTarget) : linkTarget}\n`,
       )
     } else if (entry.isDirectory()) {
       process.stdout.write(`${prefix}${connector}${cyan(entry.name)}\n`)
-      await printTree(entryPath, `${prefix}${last ? "    " : "│   "}`)
+      await printTree(entryPath, `${prefix}${last ? "    " : "│   "}`, root)
     } else {
       process.stdout.write(`${prefix}${connector}${entry.name}\n`)
     }
@@ -120,7 +118,7 @@ const parse: typeof parseArgs = (config) => {
 // matcher, and return the exact copied file paths (relative to destRoot) so a
 // subsequent commit stages only what was cloned - never a pre-existing target
 // directory's own files. `preserveSymlinks` keeps symlinks as-is (local picks);
-// otherwise they're followed (remote picks).
+// otherwise they're followed (remote picks), when they stay in the repo.
 const copySelected = async (
   selected: string[],
   srcRoot: string,
@@ -133,6 +131,10 @@ const copySelected = async (
   for (const sel of selected) {
     const src = path.join(srcRoot, sel)
     const dest = path.join(destRoot, sel)
+    if (!preserveSymlinks && !resolveInside(ignoreCtx.repoRoot, src)) {
+      console.log(yellow(`  Warning: skipped ${sel}, it leads outside the repo`))
+      continue
+    }
     const st = await (preserveSymlinks ? fs.promises.lstat : fs.promises.stat)(src).catch(
       () => null,
     )
@@ -147,7 +149,7 @@ const copySelected = async (
       const linkTarget = await fs.promises.readlink(src)
       try {
         await fs.promises.rm(dest, { force: true })
-        await fs.promises.symlink(linkTarget, dest)
+        await fs.promises.symlink(linkTarget, dest, linkType(ignoreCtx.repoRoot, src))
         copiedFiles++
         copied.push(sel)
       } catch (err: any) {
@@ -310,10 +312,7 @@ const main = async () => {
             const stat = await fs.promises.lstat(filePath)
             if (stat.isSymbolicLink()) {
               const linkTarget = await fs.promises.readlink(filePath)
-              let resolvedIsDir = false
-              try {
-                resolvedIsDir = (await fs.promises.stat(filePath)).isDirectory()
-              } catch {}
+              const resolvedIsDir = linkType(resolvedSource, filePath) === "dir"
               entries.push({
                 path: file,
                 type: "symlink",
@@ -337,15 +336,12 @@ const main = async () => {
             return
           }
           for (const item of items) {
-            if (item.name === ".git") continue
+            if (item.name === ".git" || isUnreadable(item.name)) continue
             const itemRel = rel ? `${rel}/${item.name}` : item.name
             const itemPath = path.join(dir, item.name)
             if (item.isSymbolicLink()) {
               const linkTarget = await fs.promises.readlink(itemPath)
-              let resolvedIsDir = false
-              try {
-                resolvedIsDir = (await fs.promises.stat(itemPath)).isDirectory()
-              } catch {}
+              const resolvedIsDir = linkType(resolvedSource, itemPath) === "dir"
               entries.push({
                 path: itemRel,
                 type: "symlink",
@@ -525,7 +521,11 @@ const main = async () => {
       await reanchorIfPathMissing(repoUrl, tempDir, config, options.recursive, strategy)
 
       // Walk local tree to build entries (scoped to config.path if set)
-      const walkRoot = config.path ? path.join(tempDir, config.path) : tempDir
+      const walkRoot = resolveInside(tempDir, path.join(tempDir, config.path))
+      if (!walkRoot) {
+        await fs.promises.rm(tempDir, { recursive: true, force: true })
+        throw new Error(OUTSIDE_MESSAGE)
+      }
 
       // A single-file pick has nothing to browse, and reading it as a directory
       // is what threw ENOTDIR. Only the checkout can tell: bitbucket/codeberg
@@ -571,15 +571,12 @@ const main = async () => {
       async function walkDir(dir: string, rel: string) {
         const items = await fs.promises.readdir(dir, { withFileTypes: true })
         for (const item of items) {
-          if (item.name === ".git") continue
+          if (item.name === ".git" || isUnreadable(item.name)) continue
           const itemRel = rel ? `${rel}/${item.name}` : item.name
           const itemPath = path.join(dir, item.name)
           if (item.isSymbolicLink()) {
             const linkTarget = await fs.promises.readlink(itemPath)
-            let resolvedIsDir = false
-            try {
-              resolvedIsDir = (await fs.promises.stat(itemPath)).isDirectory()
-            } catch {}
+            const resolvedIsDir = linkType(tempDir, itemPath) === "dir"
             entries.push({
               path: itemRel,
               type: "symlink",
@@ -608,6 +605,7 @@ const main = async () => {
         entries,
         `${config.owner}/${config.repository} ${cyan("repository:" + config.branch)} > ${green(config.target)}`,
         walkRoot,
+        tempDir,
       )
 
       if (!selected.length) {
@@ -648,7 +646,7 @@ const main = async () => {
       // Anchor `.gitpickignore` at the picked root (`walkRoot` = the repo root,
       // or `config.path` when set) so it applies uniformly to every selection,
       // matching the whole-tree copy path.
-      const ignoreCtx = createCopyContext(walkRoot)
+      const ignoreCtx = createCopyContext(walkRoot, tempDir)
       const { copiedFiles, copied } = await copySelected(
         selected,
         walkRoot,

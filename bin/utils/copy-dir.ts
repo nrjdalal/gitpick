@@ -2,20 +2,25 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { yellow } from "@/external/yoctocolors"
+import { isGitName } from "@/utils/git-name"
 import { type IgnoreMatcher, loadIgnore } from "@/utils/gitpick-ignore"
+import { isUnreadable, linkType } from "@/utils/resolve-inside"
 
 export type CopyContext = {
   matcher: IgnoreMatcher | null
   srcRoot: string
+  repoRoot: string
 }
 
 // Anchor a `.gitpickignore` matcher at `root` so paths are excluded relative
 // to it. Callers that copy several picks under one root build this once and
 // thread it into each copyDir call (and their own top-level file handling) so
-// a single root-level ignore file governs every copy the same way.
-export const createCopyContext = (root: string): CopyContext => ({
-  matcher: loadIgnore(root),
+// a single root-level ignore file governs every copy the same way. `repoRoot` is
+// the folder no link is followed out of, when that is wider than `root`.
+export const createCopyContext = (root: string, repoRoot: string = root): CopyContext => ({
+  matcher: loadIgnore(root, repoRoot),
   srcRoot: root,
+  repoRoot,
 })
 
 export const copyDir = async (
@@ -33,13 +38,17 @@ export const copyDir = async (
   const files: string[] = []
 
   for (const entry of entries) {
-    if (entry.name === ".git") continue
+    if (isGitName(entry.name)) continue
     const srcPath = path.join(src, entry.name)
     const destPath = path.join(dest, entry.name)
 
     const rel = path.relative(context.srcRoot, srcPath)
     if (rel === ".gitpickignore") continue
     if (context.matcher?.ignores(rel, entry.isDirectory())) continue
+    if (isUnreadable(entry.name)) {
+      console.warn(yellow(`  Warning: skipped ${rel}, its name is not valid UTF-8`))
+      continue
+    }
 
     if (entry.isDirectory()) {
       files.push(...(await copyDir(srcPath, destPath, base, context)))
@@ -48,7 +57,7 @@ export const copyDir = async (
       // remove any existing entry first so symlinks overwrite like copyFile does; symlink() throws EEXIST otherwise
       await fs.promises.rm(destPath, { force: true, recursive: true })
       try {
-        await fs.promises.symlink(link, destPath)
+        await fs.promises.symlink(link, destPath, linkType(context.repoRoot, srcPath))
         files.push(path.relative(base, destPath))
       } catch (err: any) {
         // A target on a symlink-hostile mount (e.g. a /mnt DrvFs path) can reject

@@ -1,6 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { yellow } from "@/external/yoctocolors"
+import { resolveInside } from "@/utils/resolve-inside"
+
 export type IgnoreMatcher = {
   ignores: (relPath: string, isDir: boolean) => boolean
 }
@@ -106,11 +109,17 @@ export const parseIgnore = (content: string): IgnoreMatcher => {
   }
 }
 
-// Load `<root>/.gitpickignore` into a matcher, or null when absent.
-export const loadIgnore = (root: string): IgnoreMatcher | null => {
+// Load `<root>/.gitpickignore` into a matcher, or null when absent. A link is
+// read only when it stays in `repoRoot`.
+export const loadIgnore = (root: string, repoRoot: string = root): IgnoreMatcher | null => {
+  const file = resolveInside(repoRoot, path.join(root, ".gitpickignore"))
+  if (!file) {
+    console.warn(yellow("  Warning: skipped .gitpickignore, it leads outside"))
+    return null
+  }
   let content: string
   try {
-    content = fs.readFileSync(path.join(root, ".gitpickignore"), "utf8")
+    content = fs.readFileSync(file, "utf8")
   } catch {
     return null
   }
