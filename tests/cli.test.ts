@@ -882,19 +882,19 @@ describe("transport fast path (opt-in via --fast)", () => {
     expect((content ?? "").length).toBeGreaterThan(0)
   }, 30000)
 
-  it("codeberg branch blob → raw with content", async () => {
+  it("codeberg branch blob → raw with content", { retry: 2, timeout: 30000 }, async () => {
     const { out, content } = await pickFile(
       ["https://codeberg.org/Codeberg/avatars/raw/branch/main/README.md"],
       "t-cb.md",
     )
     expect(out).toContain("raw (single GET)")
     expect((content ?? "").length).toBeGreaterThan(0)
-  }, 30000)
+  })
 
   // Regression guard for a review finding: the old codeberg URL hardcoded
   // /raw/branch/{ref}, which 404s for a tag and silently fell back to a clone.
   // The kind-less /raw/{ref}/ (a 303 fetch follows) must fast-path a tag too.
-  it("codeberg tag blob → raw, not a clone fallback", async () => {
+  it("codeberg tag blob → raw, not a clone fallback", { retry: 2, timeout: 30000 }, async () => {
     const { out, content } = await pickFile(
       ["https://codeberg.org/Codeberg/avatars/raw/tag/v1.0.0/README.md"],
       "t-cb-tag.md",
@@ -902,7 +902,7 @@ describe("transport fast path (opt-in via --fast)", () => {
     expect(out).toContain("raw (single GET)")
     expect(out).not.toContain("depth=")
     expect((content ?? "").length).toBeGreaterThan(0)
-  }, 30000)
+  })
 
   // A branch shadowed by a LONGER tag (picksuite: branch `shadow` + tag
   // `shadow/extra`) is the one case where the raw endpoint resolves the ref
