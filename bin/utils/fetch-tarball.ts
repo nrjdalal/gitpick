@@ -49,7 +49,8 @@ export const archiveUrl = (config: TarballConfig): string | null => {
 //   - the archive stores blobs verbatim (LF), so on Windows with core.autocrlf
 //     a tarball pick does not CRLF-normalize the way a checkout would;
 //   - on symlink-hostile Windows the untar warns and skips a symlink it can't
-//     create, whereas the clone path may fail or write git's text stub instead.
+//     create, whereas the clone path may fail or write git's text stub instead
+//     (it too warns and skips when only the target can't hold the symlink).
 export const fetchTarball = async (config: TarballConfig, destDir: string): Promise<boolean> => {
   const url = archiveUrl(config)
   if (!url) return false

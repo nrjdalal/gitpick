@@ -52,9 +52,10 @@ export const copyDir = async (
         files.push(path.relative(base, destPath))
       } catch (err: any) {
         // A target on a symlink-hostile mount (e.g. a /mnt DrvFs path) can reject
-        // symlink(); warn and skip rather than aborting the whole pick. Same shape
-        // as the interactive copy path's handler in bin/index.ts.
-        console.log(
+        // symlink(); warn and skip rather than aborting the whole pick. A full disk
+        // or a missing right still fails it. stderr keeps --tree output clean.
+        if (["EACCES", "ENOSPC"].includes(err.code)) throw err
+        console.warn(
           yellow(
             `  Warning: failed to copy symlink ${path.relative(base, destPath)}: ${err.message}`,
           ),

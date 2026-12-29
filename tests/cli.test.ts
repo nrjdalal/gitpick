@@ -1,9 +1,10 @@
-import { beforeAll, describe, expect, it } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readlinkSync,
   readdirSync,
@@ -16,10 +17,10 @@ import { join, resolve } from "node:path"
 const CLI = ["node", resolve("dist/index.mjs")]
 // Write artifacts under the OS temp dir (a native filesystem), not the repo/cwd.
 // On WSL that keeps them on the ext4 root (/tmp), where symlinks work, even when
-// gitpick is checked out on a /mnt Windows-drive mount. Symlinks then behave
-// normally on every platform - no probing, no conditional skips.
-const ARTIFACTS = join(tmpdir(), "gitpick-cli-tests")
-rmSync(ARTIFACTS, { recursive: true, force: true })
+// gitpick is checked out on a /mnt Windows-drive mount. No probing, no
+// conditional skips; native Windows needs the setup in AGENTS.md.
+const ARTIFACTS = mkdtempSync(join(tmpdir(), "gitpick-cli-tests-"))
+afterAll(() => rmSync(ARTIFACTS, { recursive: true, force: true }))
 
 // --- helpers ---
 
