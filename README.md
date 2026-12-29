@@ -175,7 +175,7 @@ Three cases where a `--fast` pick can differ from a clone (all are how every arc
 
 - **`.gitattributes` `export-ignore` / `export-subst`**: host archives honor these (they omit paths / expand keywords); a clone does not. Common in PHP/Composer repos.
 - **`core.autocrlf` on Windows**: archives store blobs verbatim (LF); a clone would CRLF-normalize.
-- **Symlink-hostile Windows**: `--fast` warns and skips a symlink it can't create; a clone may fail or write git's text stub instead.
+- **Symlink-hostile Windows**: `--fast` warns and skips a symlink it can't create; a clone may fail or write git's text stub instead, and skips the link with a warning when only the target can't hold it.
 
 `--recursive` (submodules) always uses a clone.
 
@@ -196,6 +196,8 @@ npx gitpick https://codeberg.org/owner/repo -i
 <img width="900" alt="gitpick interactive mode: browse and pick files/folders" src="https://raw.githubusercontent.com/nrjdalal/demo-kit/main/gitpick/demo-interactive.gif" />
 
 Navigate with arrow keys, `space` to select, `enter` to expand a folder or preview a file, `.` to select all, `c` to confirm, `q` to quit. File previews come with syntax highlighting for 38 languages. Works with GitHub, GitLab, Bitbucket, Codeberg, public and private repos.
+
+Point `-i` at a single file (`owner/repo/blob/main/path/to/file`) and there is nothing to browse - GitPick says so and picks that file directly.
 
 ### Pick from a local folder
 
@@ -345,7 +347,7 @@ Check out more projects at [github.com/nrjdalal](https://github.com/nrjdalal)
 - [tiged](https://github.com/tiged/tiged) - community driven fork of degit
 - [giget](https://github.com/unjs/giget) - alternative approach
 
-[![Star History Chart](https://api.star-history.com/svg?repos=nrjdalal/gitpick,tiged/tiged,unjs/giget&type=timeline&logscale&legend=top-left)](https://www.star-history.com/#nrjdalal/gitpick&tiged/tiged&unjs/giget&type=timeline&logscale&legend=top-left)
+[![Star History Chart](https://star-history.dera.page/svg?repos=nrjdalal/gitpick,tiged/tiged,unjs/giget&type=timeline&logscale&legend=top-left)](https://star-history.dera.page/#nrjdalal/gitpick&tiged/tiged&unjs/giget&type=timeline&logscale&legend=top-left)
 
 ## 🤝 Contributing
 
