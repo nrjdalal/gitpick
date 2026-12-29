@@ -51,10 +51,7 @@ export const rawBlobUrl = (config: BlobConfig): string | null => {
   }
 }
 
-// On Windows, rename-replace (MoveFileEx) briefly locks the destination when a
-// concurrent replace lands or a scanner touches the fresh file, so a losing
-// rename hits a transient EPERM/EACCES/EBUSY (e.g. overlapping --watch ticks).
-// Retry it over that window; POSIX keeps single-shot rename semantics.
+// Windows briefly locks a file that another pick or a scanner touches, so retry the rename there.
 const transientRenameCodes = new Set(["EPERM", "EACCES", "EBUSY"])
 const RENAME_ATTEMPTS = 10 // over ~0.2s, then let the caller fall back to a clone
 const RENAME_BACKOFF_CAP_MS = 50

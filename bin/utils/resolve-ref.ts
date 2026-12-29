@@ -114,8 +114,7 @@ export const resolveAndCheckout = async (repoDir: string, config: RefConfig): Pr
   await spawn("git", ["checkout", config.branch], { cwd: repoDir })
 }
 
-// Git for Windows defaults core.symlinks=false, so its clones stub symlinks even
-// where the OS can make real ones; probe os.tmpdir once and force them on there.
+// Git for Windows turns symlinks off by default, so turn them on where the OS can make them.
 const probeForceSymlinkArgs = (): string[] => {
   if (process.platform !== "win32") return [] // git auto-detects symlink support
   const probe = path.join(os.tmpdir(), `gitpick-symlink-probe-${process.pid}`)
@@ -145,7 +144,8 @@ export const cloneShallowOrFull = async (
   recursive?: boolean,
 ): Promise<"shallow" | "full"> => {
   const recurse = recursive ? ["--recursive"] : []
-  const forceSymlinkArgs = forceSymlinkCloneArgs()
+  // A recursive clone keeps the machine's own git setting.
+  const forceSymlinkArgs = recursive ? [] : forceSymlinkCloneArgs()
   try {
     await spawn("git", [
       "clone",
