@@ -1,11 +1,12 @@
 // Trimmed from nano-spawn by Sindre Sorhus (https://github.com/sindresorhus/nano-spawn)
 import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from "node:child_process"
 import { once } from "node:events"
-import fs from "node:fs/promises"
 import path from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { stripVTControlCharacters } from "node:util"
+
+import { findProgram } from "@/utils/find-program"
 
 class SubprocessError extends Error {
   name = "SubprocessError"
@@ -13,49 +14,6 @@ class SubprocessError extends Error {
   stderr = ""
   exitCode?: number
 }
-
-const exeExtensions = [".exe", ".com"]
-
-const EXE_MEMO: Record<string, Promise<boolean>> = {}
-const memoize =
-  (fn: (...args: string[]) => Promise<boolean>) =>
-  (...args: string[]) =>
-    (EXE_MEMO[args.join("\0")] ??= fn(...args))
-
-const access = memoize(async (...args: string[]) => {
-  try {
-    await fs.access(args[0])
-    return true
-  } catch {
-    return false
-  }
-})
-
-const mIsExe = memoize(async (file: string, cwd: string, PATH: string) => {
-  const parts = PATH.split(path.delimiter)
-    .filter(Boolean)
-    .map((part) => part.replace(/^"(.*)"$/, "$1"))
-  try {
-    await Promise.any(
-      [cwd, ...parts].flatMap((part) =>
-        exeExtensions.map((ext) => access(`${path.resolve(part, file)}${ext}`)),
-      ),
-    )
-  } catch {
-    return false
-  }
-  return true
-})
-
-const shouldForceShell = async (file: string, options: SpawnOptions): Promise<boolean> =>
-  process.platform === "win32" &&
-  !options.shell &&
-  !exeExtensions.some((ext) => file.toLowerCase().endsWith(ext)) &&
-  !(await mIsExe(
-    file,
-    (options.cwd as string) ?? ".",
-    (process.env.PATH || process.env.Path) ?? "",
-  ))
 
 const escapeFile = (file: string) => file.replaceAll(/([()\][%!^"`<>&|;, *?])/g, "^$1")
 const escapeArgument = (arg: string) =>
@@ -100,10 +58,17 @@ export default async function spawn(
 
   let spawnOpts: SpawnOptions = { ...rest, stdio: resolvedStdio, env, cwd }
 
-  if (await shouldForceShell(file, spawnOpts)) {
+  const found = await findProgram(file, process.env.PATH ?? "", process.platform)
+  if (!found) throw new SubprocessError(`Could not find ${file} in PATH`)
+  file = found
+
+  // Node starts a script of Windows through cmd.exe alone. The variable keeps cmd.exe
+  // from looking in the working folder for the programs that the script starts.
+  if (process.platform === "win32" && /\.(bat|cmd)$/i.test(file)) {
     args = args.map((arg) => escapeArgument(arg))
-    file = escapeFile(file)
-    spawnOpts = { ...spawnOpts, shell: true }
+    file = `"${file}"`
+    const shellEnv = { ...(env ?? process.env), NoDefaultCurrentDirectoryInExePath: "1" }
+    spawnOpts = { ...spawnOpts, shell: true, env: shellEnv }
   }
 
   if (spawnOpts.shell && args.length > 0) {
