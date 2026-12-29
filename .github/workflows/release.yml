@@ -39,8 +39,8 @@ jobs:
 
   release:
     if: |
-      always() && !failure() && !cancelled() && (
-        github.event_name == 'push' ||
+      !cancelled() && (
+        github.event_name == 'push' && needs.test.result == 'success' ||
         github.event_name == 'issue_comment' && github.event.comment.user.login == github.repository_owner && contains(github.event.comment.body, 'release')
       )
     needs: [test]
