@@ -11,6 +11,8 @@ import path from "node:path"
 import type { Readable } from "node:stream"
 import { createGunzip } from "node:zlib"
 
+import { isGitName } from "@/utils/git-name"
+
 const BLOCK = 512
 
 const readString = (buf: Buffer, off: number, len: number) => {
@@ -71,14 +73,17 @@ const parsePax = (data: Buffer): Record<string, string> => {
 }
 
 // Extract a gzipped tar stream into destDir, dropping the first `strip` leading
-// path components (archive hosts wrap everything in one top-level dir).
+// path components (archive hosts wrap everything in one top-level dir). `sep` is
+// the path separator of the system that runs it.
 export const extractTarGz = async (
   source: Readable,
   destDir: string,
   strip = 1,
+  sep: string = path.sep,
 ): Promise<{ files: number; symlinks: number }> => {
   let files = 0
   let symlinks = 0
+  const links: { rel: string; linkname: string; outPath: string }[] = []
   let pax: Record<string, string> = {}
 
   const writeEntry = async (header: Header, data: Buffer) => {
@@ -91,7 +96,13 @@ export const extractTarGz = async (
     // Reject path traversal (tar-slip): a git-generated host archive can't encode
     // a `..` or absolute component, but refuse to write outside destDir if a
     // crafted/compromised archive tries to - the caller then falls back to clone.
-    if (path.isAbsolute(rel) || rel.split("/").some((seg) => seg === "..")) {
+    // On Windows a "\" separates and a ":" names a drive or a stream, so no name
+    // may hold one there; git refuses to check such a name out too.
+    if (
+      path.isAbsolute(rel) ||
+      rel.split("/").some((seg) => seg === ".." || isGitName(seg)) ||
+      (sep === "\\" && /[\\:]/.test(rel))
+    ) {
       throw new Error(`untar: refusing unsafe path '${rel}'`)
     }
     const outPath = path.join(destDir, rel)
@@ -100,13 +111,7 @@ export const extractTarGz = async (
       await fs.promises.mkdir(outPath, { recursive: true })
     } else if (header.type === "2") {
       await fs.promises.mkdir(path.dirname(outPath), { recursive: true })
-      try {
-        await fs.promises.symlink(linkname, outPath)
-        symlinks++
-      } catch {
-        // Match copy-dir: warn on a failed symlink (e.g. Windows) but keep going.
-        console.warn(`Warning: could not create symlink ${rel} -> ${linkname}`)
-      }
+      links.push({ rel, linkname, outPath })
     } else if (header.type === "0" || header.type === "\0" || header.type === "") {
       await fs.promises.mkdir(path.dirname(outPath), { recursive: true })
       // Preserve the file mode (e.g. an executable 0755) like a checkout does,
@@ -190,6 +195,19 @@ export const extractTarGz = async (
   // a clone instead of reporting a partial success.
   if (header !== null || !sawEnd) {
     throw new Error("untar: truncated archive (incomplete or missing end marker)")
+  }
+
+  // Links come last, when every folder and file is in place, so no entry is
+  // written through one. A link whose name is taken (on a case-insensitive disk,
+  // "A" beside "a") is skipped with the warning.
+  for (const { rel, linkname, outPath } of links) {
+    try {
+      await fs.promises.symlink(linkname, outPath)
+      symlinks++
+    } catch {
+      // Match copy-dir: warn on a failed symlink (e.g. Windows) but keep going.
+      console.warn(`Warning: could not create symlink ${rel} -> ${linkname}`)
+    }
   }
 
   return { files, symlinks }

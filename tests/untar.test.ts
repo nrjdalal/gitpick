@@ -2,14 +2,17 @@ import { describe, expect, it } from "bun:test"
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, win32 } from "node:path"
 import { Readable } from "node:stream"
 import { gzipSync } from "node:zlib"
 
@@ -239,6 +242,157 @@ describe("extractTarGz", () => {
     await expect(
       extract(entry("repo-main/", "", "5"), entry("repo-main/../escape.txt", "pwned")),
     ).rejects.toThrow(/unsafe path/)
+  })
+
+  it.each([
+    ".git",
+    ".GIT",
+    ".Git",
+    "git~1",
+    "GIT~1",
+    ".git.",
+    ".git ",
+    ".git . .",
+    "git~1.",
+    "git~1 ",
+    ".git:part",
+    ".git\\part",
+    ".g\u200cit",
+    "\ufeff.git",
+    ".git\u202e",
+    ".gi\u206at",
+  ])("refuses the name %j, which git keeps for itself", async (name) => {
+    const refused = (...parts: Buffer[]) => expect(extract(...parts)).rejects.toThrow(/unsafe path/)
+    await refused(entry("repo-main/" + name, "text"))
+    await refused(entry("repo-main/" + name + "/", "", "5"))
+    await refused(entry("repo-main/" + name, "", "2", "file.txt"))
+    await refused(entry("repo-main/dir/" + name + "/config", "text"))
+  })
+
+  it("keeps the names that only look like it", async () => {
+    const names = [
+      ".gitattributes",
+      ".github/file.txt",
+      ".gitignore",
+      ".gitkeep",
+      ".gitmodules",
+      "a.git",
+      "git",
+      "git~10",
+      "git~2",
+      "x.git/file.txt",
+    ]
+    const { dir, stats } = await extract(...names.map((name) => entry("repo-main/" + name, "text")))
+    expect(stats.files).toBe(names.length)
+    for (const name of names) expect(readFileSync(join(dir, name), "utf8")).toBe("text")
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("refuses an absolute name", async () => {
+    await expect(extract(entry("repo-main//note.txt", "text"))).rejects.toThrow(/unsafe path/)
+  })
+
+  it.each([
+    "..\\..\\note.txt",
+    "dir/..\\..\\note.txt",
+    "dir\\note.txt",
+    "C:note.txt",
+    "note.txt:part",
+  ])("refuses the name %p under Windows path rules", async (name) => {
+    const dir = mkdtempSync(join(tmpdir(), "untar-"))
+    const gz = gzipSync(Buffer.concat([entry("repo-main/" + name, "text"), Buffer.alloc(1024)]))
+    // On Windows the default is what a pick uses, so let it hold the rule there.
+    const sep = process.platform === "win32" ? undefined : win32.sep
+    await expect(extractTarGz(Readable.from(gz), dir, 1, sep)).rejects.toThrow(/unsafe path/)
+    expect(readdirSync(dir)).toEqual([])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a backslash or a colon in a name under POSIX path rules",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "untar-"))
+      const gz = gzipSync(
+        Buffer.concat([
+          entry("repo-main/a\\b.txt", "one"),
+          entry("repo-main/a:b.txt", "two"),
+          Buffer.alloc(1024),
+        ]),
+      )
+      await extractTarGz(Readable.from(gz), dir)
+      expect(readdirSync(dir).sort()).toEqual(["a:b.txt", "a\\b.txt"])
+      rmSync(dir, { recursive: true, force: true })
+    },
+  )
+
+  // The first pair is one path on every disk, the second on a case-insensitive one.
+  describe.each([
+    ["item", "item"],
+    ["Item", "item"],
+  ])("a link %p and an entry %p", (link, name) => {
+    const setup = () => {
+      const root = mkdtempSync(join(tmpdir(), "untar-"))
+      const beside = join(root, "beside")
+      const dest = join(root, "dest")
+      mkdirSync(beside)
+      mkdirSync(dest)
+      writeFileSync(join(beside, "kept.txt"), "kept")
+      const unpack = (...parts: Buffer[]) =>
+        extractTarGz(Readable.from(gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]))), dest)
+      return { root, beside, dest, unpack }
+    }
+
+    it("puts a folder's file in the folder", async () => {
+      const { root, beside, dest, unpack } = setup()
+      await unpack(
+        entry("repo-main/" + link, "", "2", beside),
+        entry("repo-main/" + name + "/new.txt", "new"),
+      )
+      expect(readFileSync(join(dest, name, "new.txt"), "utf8")).toBe("new")
+      expect(readdirSync(beside)).toEqual(["kept.txt"])
+      rmSync(root, { recursive: true, force: true })
+    })
+
+    it("puts a file's text in the file", async () => {
+      const { root, beside, dest, unpack } = setup()
+      await unpack(
+        entry("repo-main/" + link, "", "2", join(beside, "kept.txt")),
+        entry("repo-main/" + name, "new"),
+      )
+      expect(readFileSync(join(dest, name), "utf8")).toBe("new")
+      expect(readFileSync(join(beside, "kept.txt"), "utf8")).toBe("kept")
+      rmSync(root, { recursive: true, force: true })
+    })
+
+    it("puts a folder's folder in the folder", async () => {
+      const { root, beside, dest, unpack } = setup()
+      await unpack(
+        entry("repo-main/" + link, "", "2", beside),
+        entry("repo-main/" + name + "/sub/", "", "5"),
+      )
+      expect(readdirSync(join(dest, name))).toEqual(["sub"])
+      expect(readdirSync(beside)).toEqual(["kept.txt"])
+      rmSync(root, { recursive: true, force: true })
+    })
+
+    it("puts a folder's link in the folder", async () => {
+      const { root, beside, dest, unpack } = setup()
+      await unpack(
+        entry("repo-main/" + link, "", "2", beside),
+        entry("repo-main/" + name + "/link.txt", "", "2", "new.txt"),
+      )
+      expect(lstatSync(join(dest, name)).isDirectory()).toBe(true)
+      expect(readdirSync(beside)).toEqual(["kept.txt"])
+      rmSync(root, { recursive: true, force: true })
+    })
+  })
+
+  it("makes no link from an archive that is cut short", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "untar-"))
+    const gz = gzipSync(entry("repo-main/link.txt", "", "2", "file.txt"))
+    await expect(extractTarGz(Readable.from(gz), dir)).rejects.toThrow(/truncated/)
+    expect(readdirSync(dir)).toEqual([])
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("rejects (does not hang) when the source stream errors mid-download", async () => {
