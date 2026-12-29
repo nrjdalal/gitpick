@@ -202,6 +202,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     keys: string,
     overwrite = true,
     cwd = process.cwd(),
+    exit = overwrite ? 0 : 1,
   ) => {
     let screen = ""
     const args = [from, ...(target ? [target] : []), "-i", ...(overwrite ? ["-o"] : [])]
@@ -222,7 +223,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
       drawn = screen.length
       proc.terminal!.write(key)
     }
-    expect(await proc.exited).toBe(overwrite ? 0 : 1)
+    expect(await proc.exited).toBe(exit)
     // The terminal can still hold text when the process has ended.
     for (let seen = -1; seen !== screen.length; await Bun.sleep(50)) seen = screen.length
     return screen
@@ -341,6 +342,23 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(fs.readlinkSync(join(dir, "target"))).toBe("real")
     const picked = { "a-link": "-> file.txt", "file.txt": "file", "other.txt": "other" }
     expect(read(join(dir, "real"))).toEqual(picked)
+  })
+
+  it.each([
+    ["a link to the source", ".", ".", "Source and target directories are the same"],
+    ["a link to a folder in it", "folder", ".", "Target directory is inside the source directory"],
+    ["a new folder in such a link", ".", "a/b", "Target directory is inside the source directory"],
+  ])("but nothing with --interactive into %s", async (_, to, at, message) => {
+    const dir = join(root, `itself-${count++}`)
+    const src = join(dir, "src")
+    write(src, { "folder/file.txt": "file", "folder/folder/file.txt": "file" })
+    for (const link of ["link", "folder/link", "folder/folder/link"])
+      fs.symlinkSync("file.txt", join(src, link))
+    const before = read(src)
+    fs.symlinkSync(join(src, to), join(dir, "target"))
+    const args = [src, join(dir, "target", at), ".c", true, dir, 1] as const
+    expect(await pickInTerminal(...args)).toContain(message)
+    expect(read(src)).toEqual(before)
   })
 
   it("but follows the target folder itself, and keeps the user's other files", async () => {

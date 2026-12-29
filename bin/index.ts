@@ -400,12 +400,26 @@ const main = async () => {
         process.exit(0)
       }
 
-      const resolvedTarget = path.resolve(targetDir)
-      if (resolvedSource === resolvedTarget) {
-        throw new Error("Source and target directories are the same")
+      // A link can give the same folder a second path.
+      // The part of a path that does not exist yet stays as it is.
+      const real = async (at: string): Promise<string> => {
+        const parent = path.dirname(at)
+        try {
+          return await fs.promises.realpath(at)
+        } catch {
+          return parent === at ? at : path.join(await real(parent), path.basename(at))
+        }
       }
-      if (resolvedTarget.startsWith(resolvedSource + path.sep)) {
-        throw new Error("Target directory is inside the source directory")
+      for (const [from, to] of [
+        [resolvedSource, targetDir],
+        [await real(resolvedSource), await real(targetDir)],
+      ]) {
+        if (from === to) {
+          throw new Error("Source and target directories are the same")
+        }
+        if (to.startsWith(from + path.sep)) {
+          throw new Error("Target directory is inside the source directory")
+        }
       }
 
       console.log(
