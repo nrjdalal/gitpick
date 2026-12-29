@@ -377,7 +377,7 @@ describe("symlink() always gets a type", () => {
       calls.push(...(text.match(/\bsymlink(Sync)?\(\w.*\)$/gm) ?? []))
     }
     expect(calls.length).toBe(3)
-    for (const call of calls) expect(call).toMatch(/^symlink\(\w+, \w+, ("file"|linkType\(.+\))\)$/)
+    for (const call of calls) expect(call).toMatch(/^symlink\(\w+, \w+, ("file"|type)\)$/)
   })
 
   it("copyDir says dir for a link to a folder of the repo, and file for the rest", async () => {
@@ -399,7 +399,7 @@ describe("symlink() always gets a type", () => {
     const symlink = spyOn(fs.promises, "symlink").mockResolvedValue(undefined)
     try {
       const dest = join(root, "typed-out")
-      await copyDir(join(src, "pick"), dest, undefined, createCopyContext(join(src, "pick"), src))
+      await copyDir(join(src, "pick"), dest, createCopyContext(join(src, "pick"), src))
       const got = Object.fromEntries(
         symlink.mock.calls.map(([, at, type]) => [String(at).slice(dest.length + 1), type]),
       )

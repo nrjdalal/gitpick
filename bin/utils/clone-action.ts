@@ -6,7 +6,7 @@ import spawn from "@/external/nano-spawn"
 import { spinner } from "@/external/yocto-spinner"
 import { cyan, dim } from "@/external/yoctocolors"
 import { activeTempPaths } from "@/utils/cleanup"
-import { copyDir, createCopyContext } from "@/utils/copy-dir"
+import { clearLinks, copyDir, createCopyContext } from "@/utils/copy-dir"
 import { elapsedSeconds } from "@/utils/elapsed"
 import { fetchTarball } from "@/utils/fetch-tarball"
 import { fetchRawBlob } from "@/utils/raw-blob"
@@ -58,6 +58,7 @@ export const cloneAction = async (
     verbose?: boolean
   },
   targetPath: string,
+  ownName = false,
 ): Promise<CloneResult> => {
   const silent = options.tree || options.quiet
   const verbose = options.verbose && !silent
@@ -175,9 +176,11 @@ export const cloneAction = async (
   let files: string[] = []
   const copyStart = performance.now()
 
+  if (ownName || !sourceStat.isDirectory())
+    await clearLinks(path.dirname(targetPath), path.basename(targetPath))
   if (sourceStat.isDirectory()) {
     await fs.promises.mkdir(targetPath, { recursive: true })
-    files = await copyDir(sourcePath, targetPath, undefined, createCopyContext(sourcePath, tempDir))
+    files = await copyDir(sourcePath, targetPath, createCopyContext(sourcePath, tempDir))
   } else {
     await fs.promises.mkdir(path.dirname(targetPath), {
       recursive: true,

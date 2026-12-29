@@ -9,7 +9,7 @@ import { spinner } from "@/external/yocto-spinner"
 import { bold, cyan, green, red, yellow } from "@/external/yoctocolors"
 import { activeTempPaths } from "@/utils/cleanup"
 import { cloneAction } from "@/utils/clone-action"
-import { copyDir, createCopyContext } from "@/utils/copy-dir"
+import { clearLinks, copyTree, createCopyContext, makeLinks } from "@/utils/copy-dir"
 import { initGitRepo } from "@/utils/init-git-repo"
 import { type TreeEntry, interactivePicker } from "@/utils/interactive-picker"
 import { parseTimeString } from "@/utils/parse-time-string"
@@ -126,8 +126,7 @@ const copySelected = async (
   destRoot: string,
   ignoreCtx: ReturnType<typeof createCopyContext>,
   preserveSymlinks: boolean,
-): Promise<{ copiedFiles: number; copied: string[] }> => {
-  let copiedFiles = 0
+): Promise<string[]> => {
   const copied: string[] = []
   for (const sel of selected) {
     const src = path.join(srcRoot, sel)
@@ -145,31 +144,25 @@ const copySelected = async (
     if (rel === ".gitpickignore") continue
     if (ignoreCtx.matcher?.ignores(rel, st.isDirectory())) continue
 
+    const isLink = preserveSymlinks && st.isSymbolicLink()
+    await clearLinks(destRoot, isLink ? path.dirname(sel) : sel)
     await fs.promises.mkdir(path.dirname(dest), { recursive: true })
-    if (preserveSymlinks && st.isSymbolicLink()) {
-      const linkTarget = await fs.promises.readlink(src)
-      try {
-        await fs.promises.rm(dest, { force: true })
-        await fs.promises.symlink(linkTarget, dest, linkType(ignoreCtx.repoRoot, src))
-        copiedFiles++
-        copied.push(sel)
-      } catch (err: any) {
-        console.log(yellow(`  Warning: failed to copy symlink ${sel}: ${err.message}`))
-      }
+    if (isLink) {
+      // A folder of the user is not replaced by a link.
+      if ((await fs.promises.lstat(dest).catch(() => null))?.isDirectory())
+        console.warn(yellow(`  Warning: failed to copy symlink ${sel}: a folder has its name`))
+      else ignoreCtx.links.push([src, dest])
     } else if (st.isDirectory()) {
-      await fs.promises.mkdir(dest, { recursive: true })
-      const files = await copyDir(src, dest, undefined, ignoreCtx)
-      copiedFiles += files.length
       // Stage the exact cloned files (not the dir), so pre-existing files
       // already under this directory aren't swept into the commit.
-      for (const f of files) copied.push(path.join(sel, f))
+      copied.push(...(await copyTree(src, dest, destRoot, ignoreCtx)))
     } else {
       await fs.promises.copyFile(src, dest)
-      copiedFiles++
       copied.push(sel)
     }
   }
-  return { copiedFiles, copied }
+  await makeLinks(destRoot, copied, ignoreCtx)
+  return copied
 }
 
 const main = async () => {
@@ -424,17 +417,11 @@ const main = async () => {
       // Anchor `.gitpickignore` at the picked root so it applies uniformly to
       // every selection, matching the whole-tree copy path.
       const ignoreCtx = createCopyContext(resolvedSource)
-      const { copiedFiles, copied } = await copySelected(
-        selected,
-        resolvedSource,
-        targetDir,
-        ignoreCtx,
-        true,
-      )
+      const copied = await copySelected(selected, resolvedSource, targetDir, ignoreCtx, true)
 
       console.log(
         green(
-          `✔ Copied ${copiedFiles} file${copiedFiles !== 1 ? "s" : ""} to ${displayPath(targetDir)}`,
+          `✔ Copied ${copied.length} file${copied.length !== 1 ? "s" : ""} to ${displayPath(targetDir)}`,
         ),
       )
       await initGitRepo(targetDir, options, copied)
@@ -459,6 +446,10 @@ const main = async () => {
       target,
     })
 
+    // GitPick chose the last name of the target itself, so a link by that name is
+    // replaced. A target that the user typed can be a link.
+    let ownName = !target
+
     if (config.type === "blob") {
       // Splitting on "/" drops the leading empty segment of a POSIX-absolute
       // path, so remember it and restore it below - otherwise "/abs/out.txt"
@@ -473,6 +464,7 @@ const main = async () => {
         parts.pop()
       } else {
         lastPart = config.path.split("/").pop() || lastPart
+        ownName = true
       }
       config.target = (absolute ? "/" : "") + [...parts, lastPart].join("/")
     }
@@ -558,6 +550,7 @@ const main = async () => {
           process.exit(1)
         }
 
+        await clearLinks(path.dirname(targetPath), path.basename(targetPath))
         await fs.promises.mkdir(path.dirname(targetPath), { recursive: true })
         await fs.promises.copyFile(walkRoot, targetPath)
         await fs.promises.rm(tempDir, { recursive: true, force: true })
@@ -643,25 +636,20 @@ const main = async () => {
         }
       }
 
+      if (ownName) await clearLinks(path.dirname(targetPath), path.basename(targetPath))
       await fs.promises.mkdir(targetPath, { recursive: true })
 
       // Anchor `.gitpickignore` at the picked root (`walkRoot` = the repo root,
       // or `config.path` when set) so it applies uniformly to every selection,
       // matching the whole-tree copy path.
       const ignoreCtx = createCopyContext(walkRoot, tempDir)
-      const { copiedFiles, copied } = await copySelected(
-        selected,
-        walkRoot,
-        targetPath,
-        ignoreCtx,
-        false,
-      )
+      const copied = await copySelected(selected, walkRoot, targetPath, ignoreCtx, false)
 
       await fs.promises.rm(tempDir, { recursive: true, force: true })
 
       console.log(
         green(
-          `✔ Copied ${copiedFiles} file${copiedFiles !== 1 ? "s" : ""} to ${displayPath(targetPath)}`,
+          `✔ Copied ${copied.length} file${copied.length !== 1 ? "s" : ""} to ${displayPath(targetPath)}`,
         ),
       )
       await initGitRepo(targetPath, options, copied)
@@ -709,17 +697,25 @@ const main = async () => {
     if (options.watch) {
       if (!silent)
         console.log(`\n👀 Watching every ${parseTimeString(options.watch) / 1000 + "s"}\n`)
-      const { files } = await cloneAction(config, options, targetPath)
+      const { files } = await cloneAction(config, options, targetPath, ownName)
       // Initialize/commit once, on the first tick only - later ticks just resync.
       await initGitRepo(targetPath, options, files)
       if (options.tree) await renderTree(targetPath)
       const watchInterval = parseTimeString(options.watch)
+      let running = false
       setInterval(async () => {
-        await cloneAction(config, options, targetPath)
-        if (options.tree) await renderTree(targetPath)
+        // A sync that is still running keeps the next one from starting.
+        if (running) return
+        running = true
+        try {
+          await cloneAction(config, options, targetPath, ownName)
+          if (options.tree) await renderTree(targetPath)
+        } finally {
+          running = false
+        }
       }, watchInterval)
     } else {
-      const { files } = await cloneAction(config, options, targetPath)
+      const { files } = await cloneAction(config, options, targetPath, ownName)
       await initGitRepo(targetPath, options, files)
       if (options.tree) await renderTree(targetPath)
       notifyUpdate(version, silent)
