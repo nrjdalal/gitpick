@@ -7,6 +7,7 @@ import { parseArgs } from "node:util"
 import spawn from "@/external/nano-spawn"
 import { spinner } from "@/external/yocto-spinner"
 import { bold, cyan, green, red, yellow } from "@/external/yoctocolors"
+import { activeTempPaths } from "@/utils/cleanup"
 import { cloneAction } from "@/utils/clone-action"
 import { copyDir, createCopyContext } from "@/utils/copy-dir"
 import { initGitRepo } from "@/utils/init-git-repo"
@@ -508,6 +509,7 @@ const main = async () => {
 
       // Shallow clone to temp first
       const tempDir = path.resolve(os.tmpdir(), tempName("gitpick-interactive-"))
+      activeTempPaths.add(tempDir)
       const repoUrl = `https://${config.token ? config.token + "@" : ""}${config.host}/${config.owner}/${config.repository}.git`
 
       const s = spinner()

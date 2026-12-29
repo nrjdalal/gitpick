@@ -56,3 +56,4 @@ Keep the common single-segment pick **network-free**. Guess optimistically (firs
 - `bin/utils/resolve-ref.ts` — slash-branch / tag-shadow ref resolution.
 - `bin/utils/copy-dir.ts` — recursive copy that honors `.gitpickignore`.
 - `bin/utils/resolve-inside.ts` — follows a link only when it stays inside the repo. Use it before you follow a link from a cloned repo. `linkType` gives the type `symlink()` takes on Windows.
+- `bin/utils/split-token.ts` — takes the token out of a repo address and gives it to one git call. Every git call that takes such an address goes through it.

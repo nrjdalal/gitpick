@@ -61,6 +61,10 @@ const escapeFile = (file: string) => file.replaceAll(/([()\][%!^"`<>&|;, *?])/g,
 const escapeArgument = (arg: string) =>
   escapeFile(escapeFile(`"${arg.replaceAll(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`))
 
+// The user part of an address (`https://<user>@<host>/`) can be a token, so the
+// command text of an error leaves it out.
+const withoutUser = (part: string) => part.replace(/:\/\/[^]*?@(?=[\w-]+\.[\w.-]+\/)/, "://")
+
 const getCommandPart = (part: string) =>
   /[^\w./-]/.test(part) ? `'${part.replaceAll("'", "'\\''")}'` : part
 
@@ -86,7 +90,7 @@ export default async function spawn(
   const resolvedStdio = stdio ?? [stdin, stdoutOpt, stderrOpt]
 
   const command = [file, ...args]
-    .map((part) => getCommandPart(stripVTControlCharacters(part)))
+    .map((part) => getCommandPart(withoutUser(stripVTControlCharacters(part))))
     .join(" ")
 
   if (["node", "node.exe"].includes(file.toLowerCase())) {
@@ -132,8 +136,9 @@ export default async function spawn(
 
   try {
     await once(instance, "spawn")
-  } catch (error) {
-    throw Object.assign(new SubprocessError(`Command failed: ${command}`, { cause: error }), {
+  } catch {
+    // The error of Node holds every argument, so it is not passed on as the cause.
+    throw Object.assign(new SubprocessError(`Command failed: ${command}`), {
       stdout: stdoutData,
       stderr: stderrData,
     })
