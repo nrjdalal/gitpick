@@ -20,6 +20,8 @@ jobs:
   test:
     if: github.event_name == 'push'
     strategy:
+      # A failure on one system does not stop the tests on the others
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
