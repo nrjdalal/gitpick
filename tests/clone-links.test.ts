@@ -111,6 +111,8 @@ describe("makeCloneLinks", () => {
   it.each([
     ["", ["a link", "beside", "chain", "folder/up"]],
     ["folder", ["folder/up"]],
+    ["folder/", ["folder/up"]],
+    ["beside/file.txt", ["beside"]],
     ["folder/up", ["folder/up"]],
     ["fold", []],
   ])(

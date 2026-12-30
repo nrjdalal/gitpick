@@ -81,7 +81,10 @@ export const initGitRepo = async (
     // that rode along in the clone can't abort staging of files the user
     // explicitly asked to pick. git reads a name as a pattern, so a file named "*"
     // would add every file: `--literal-pathspecs` takes each name as it is.
-    const add = (...args: string[]) => git("--literal-pathspecs", "add", "--force", ...args)
+    // On Windows git can keep a file for the link that it replaced, unless links are on.
+    const links = process.platform === "win32" ? ["-c", "core.symlinks=true"] : []
+    const add = (...args: string[]) =>
+      git(...links, "--literal-pathspecs", "add", "--force", ...args)
     if (isFile) {
       await add("--", path.basename(targetPath))
     } else {

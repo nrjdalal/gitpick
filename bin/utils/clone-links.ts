@@ -4,6 +4,9 @@ import path from "node:path"
 
 import spawn from "@/external/nano-spawn"
 import { yellow } from "@/external/yoctocolors"
+import { linkType } from "@/utils/resolve-inside"
+
+type Link = [name: string, file: string, text: Buffer]
 
 // With this setting git writes each link as a file that holds the link's target, and
 // makeCloneLinks turns those files into links. So a clone on Windows holds the links
@@ -27,27 +30,36 @@ export const makeCloneLinks = async (repoDir: string, picked = "", recursive = f
   const { stdout } = await (recursive ? list("--recurse-submodules").catch(() => list()) : list())
 
   // Read every file before the first link is made, so no path here goes through a link.
-  const links: [name: string, at: string, text: Buffer][] = []
+  const links: Link[] = []
   for (const entry of stdout.split("\0")) {
     const [, id, name] = entry.match(/^120000 (\w+) 0\t([^]+)$/) ?? []
     if (!id || !name) continue
-    const at = path.join(repoDir, name)
-    if (!(await fs.promises.lstat(at).catch(() => null))?.isFile()) continue
-    const text = await fs.promises.readFile(at)
-    if (isBlob(text, id)) links.push([name, at, text])
+    const file = path.join(repoDir, name)
+    if (!(await fs.promises.lstat(file).catch(() => null))?.isFile()) continue
+    const text = await fs.promises.readFile(file)
+    if (isBlob(text, id)) links.push([name, file, text])
   }
 
-  const prefix = picked && `${picked}/`
-  for (const [name, at, text] of links) {
+  const trimmed = picked.replace(/\/+$/, "")
+  const pick = trimmed && `${trimmed}/`
+  const make = async ([name, file, text]: Link, type: "dir" | "file") => {
     const target = text.toString()
-    await fs.promises.rm(at)
+    await fs.promises.rm(file)
     try {
-      // The type is a stand-in, as in untar; copy-dir picks the one of the final link.
-      await fs.promises.symlink(target, at, "file")
+      await fs.promises.symlink(target, file, type)
+      return true
     } catch (err: any) {
-      await fs.promises.writeFile(at, text)
-      if (`${name}/`.startsWith(prefix))
+      await fs.promises.writeFile(file, text)
+      // Say so for a link in the pick, and for one on the way to it.
+      if (`${name}/`.startsWith(pick) || pick.startsWith(`${name}/`))
         console.warn(yellow(`  Warning: symlink ${name} stays a text file: ${err.code}`))
+      return false
     }
   }
+
+  const made: Link[] = []
+  for (const link of links) if (await make(link, "file")) made.push(link)
+  // A link can lead through another one, so find every folder before a link changes.
+  const folders = made.filter(([, file]) => linkType(repoDir, file) === "dir")
+  for (const link of folders) await make(link, "dir")
 }
