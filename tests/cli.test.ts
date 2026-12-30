@@ -776,6 +776,21 @@ describe("transport fast path (opt-in via --fast)", () => {
     return { out: stripAnsi(output), content: existsSync(t) ? readFileSync(t, "utf8") : null }
   }
 
+  // Codeberg can be slow or down for minutes. A test that picks from it then
+  // prints a line and ends. An answer below 500 counts, so a wrong one still fails.
+  async function noAnswer(url: string) {
+    let why = ""
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10000) })
+      await res.arrayBuffer()
+      if (res.status >= 500) why = `status ${res.status}`
+    } catch (error) {
+      why = (error as Error).name
+    }
+    if (why) console.log(`skipped, no answer from ${new URL(url).host}: ${why}`)
+    return why !== ""
+  }
+
   // A blob pick should be one raw-endpoint GET, not a whole-tree clone. If the
   // fast path silently broke, blobs would still work via the clone fallback and
   // the correctness tests above would stay green - this pins the fast path.
@@ -883,10 +898,9 @@ describe("transport fast path (opt-in via --fast)", () => {
   }, 30000)
 
   it("codeberg branch blob → raw with content", { retry: 2, timeout: 30000 }, async () => {
-    const { out, content } = await pickFile(
-      ["https://codeberg.org/Codeberg/avatars/raw/branch/main/README.md"],
-      "t-cb.md",
-    )
+    const url = "https://codeberg.org/Codeberg/avatars/raw/branch/main/README.md"
+    if (await noAnswer(url)) return
+    const { out, content } = await pickFile([url], "t-cb.md")
     expect(out).toContain("raw (single GET)")
     expect((content ?? "").length).toBeGreaterThan(0)
   })
@@ -895,10 +909,9 @@ describe("transport fast path (opt-in via --fast)", () => {
   // /raw/branch/{ref}, which 404s for a tag and silently fell back to a clone.
   // The kind-less /raw/{ref}/ (a 303 fetch follows) must fast-path a tag too.
   it("codeberg tag blob → raw, not a clone fallback", { retry: 2, timeout: 30000 }, async () => {
-    const { out, content } = await pickFile(
-      ["https://codeberg.org/Codeberg/avatars/raw/tag/v1.0.0/README.md"],
-      "t-cb-tag.md",
-    )
+    const url = "https://codeberg.org/Codeberg/avatars/raw/tag/v1.0.0/README.md"
+    if (await noAnswer(url)) return
+    const { out, content } = await pickFile([url], "t-cb-tag.md")
     expect(out).toContain("raw (single GET)")
     expect(out).not.toContain("depth=")
     expect((content ?? "").length).toBeGreaterThan(0)
