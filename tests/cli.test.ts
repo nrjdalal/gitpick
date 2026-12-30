@@ -29,11 +29,12 @@ function stripAnsi(s: string) {
   return s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b\]8;;[^\x07]*\x07/g, "")
 }
 
-async function run(args: string[], cwd?: string, cli: string[] = CLI) {
+async function run(args: string[], cwd?: string, cli: string[] = CLI, signal?: AbortSignal) {
   const proc = Bun.spawn([...cli, ...args], {
     stdout: "pipe",
     stderr: "pipe",
     cwd,
+    signal,
     // Give `--commit` a git identity so it works on a bare CI runner (which has
     // no global user.name/user.email). The missing-identity test spawns its own
     // process with these cleared, so it's unaffected.
@@ -768,11 +769,12 @@ describe("transport fast path (opt-in via --fast)", () => {
   // Pick a single file to `<name>` (a file path) and return the verbose log plus
   // the written bytes, so a case can assert BOTH the strategy and the content
   // from one network round-trip.
-  async function pickFile(args: string[], name: string) {
+  async function pickFile(args: string[], name: string, signal?: AbortSignal) {
     const t = join(ARTIFACTS, "cli", name)
     rmSync(t, { recursive: true, force: true })
-    const { output, exitCode } = await run(["clone", ...args, t, "--verbose", "-o", "--fast"])
-    expect(exitCode).toBe(0)
+    const all = ["clone", ...args, t, "--verbose", "-o", "--fast"]
+    const { output, exitCode } = await run(all, undefined, CLI, signal)
+    if (!signal?.aborted) expect(exitCode).toBe(0)
     return { out: stripAnsi(output), content: existsSync(t) ? readFileSync(t, "utf8") : null }
   }
 
@@ -789,6 +791,16 @@ describe("transport fast path (opt-in via --fast)", () => {
     }
     if (why) console.log(`skipped, no answer from ${new URL(url).host}: ${why}`)
     return why !== ""
+  }
+
+  // The host can answer that check and then not the pick, so the pick has a limit too.
+  async function pickCodeberg(url: string, name: string) {
+    if (await noAnswer(url)) return null
+    const signal = AbortSignal.timeout(15000)
+    const picked = await pickFile([url], name, signal)
+    if (!signal.aborted) return picked
+    console.log("skipped, no answer from codeberg.org: the pick took over 15 s")
+    return null
   }
 
   // A blob pick should be one raw-endpoint GET, not a whole-tree clone. If the
@@ -899,8 +911,9 @@ describe("transport fast path (opt-in via --fast)", () => {
 
   it("codeberg branch blob → raw with content", { retry: 2, timeout: 30000 }, async () => {
     const url = "https://codeberg.org/Codeberg/avatars/raw/branch/main/README.md"
-    if (await noAnswer(url)) return
-    const { out, content } = await pickFile([url], "t-cb.md")
+    const picked = await pickCodeberg(url, "t-cb.md")
+    if (!picked) return
+    const { out, content } = picked
     expect(out).toContain("raw (single GET)")
     expect((content ?? "").length).toBeGreaterThan(0)
   })
@@ -910,8 +923,9 @@ describe("transport fast path (opt-in via --fast)", () => {
   // The kind-less /raw/{ref}/ (a 303 fetch follows) must fast-path a tag too.
   it("codeberg tag blob → raw, not a clone fallback", { retry: 2, timeout: 30000 }, async () => {
     const url = "https://codeberg.org/Codeberg/avatars/raw/tag/v1.0.0/README.md"
-    if (await noAnswer(url)) return
-    const { out, content } = await pickFile([url], "t-cb-tag.md")
+    const picked = await pickCodeberg(url, "t-cb-tag.md")
+    if (!picked) return
+    const { out, content } = picked
     expect(out).toContain("raw (single GET)")
     expect(out).not.toContain("depth=")
     expect((content ?? "").length).toBeGreaterThan(0)
