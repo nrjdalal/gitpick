@@ -37,7 +37,7 @@ const read = (dir: string) =>
       .map((e) => join(e.parentPath, e.name))
       .sort()
       .map((at) => [
-        at.slice(dir.length + 1),
+        at.slice(dir.length + 1).replaceAll("\\", "/"),
         fs.lstatSync(at).isSymbolicLink()
           ? `-> ${fs.readlinkSync(at)}`
           : fs.readFileSync(at, "utf8"),
@@ -49,7 +49,7 @@ beforeAll(() => {
   write(root, {
     gitconfig:
       `[user]\nname = test\nemail = test@gitpick.dev\n[http]\nproxy = http://127.0.0.1:1\n` +
-      `[url "file://${root}/host/"]\ninsteadOf = https://github.com/\n`,
+      `[url "file://${root.replaceAll("\\", "/")}/host/"]\ninsteadOf = https://github.com/\n`,
   })
   env = {
     ...process.env,
@@ -71,10 +71,10 @@ const makeRepo = () => {
   const kept = { "note.txt": "mine", "folder/new.txt": "mine" }
   write(own, kept)
   write(dir, { "same.txt": "same" })
-  fs.symlinkSync(join(own, "note.txt"), join(dir, "file.txt"))
-  fs.symlinkSync(join(own, "folder"), join(dir, "folder"))
+  fs.symlinkSync(join(own, "note.txt"), join(dir, "file.txt"), "file")
+  fs.symlinkSync(join(own, "folder"), join(dir, "folder"), "file")
   fs.mkdirSync(join(dir, "deep"))
-  fs.symlinkSync(join(own, "folder"), join(dir, "deep", "folder"))
+  fs.symlinkSync(join(own, "folder"), join(dir, "deep", "folder"), "file")
   git(dir, "init", "-q", "-b", "main")
   git(dir, "add", "-A")
   git(dir, "commit", "-q", "-m", "links")
@@ -105,7 +105,7 @@ const until = async (done: () => boolean) => {
   while (!done()) await Bun.sleep(20)
 }
 
-describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
+describe("a second pick replaces a link of the first", () => {
   it.each(["-o", "-f"])("with %s", async (flag) => {
     const { at, own, kept, change, next } = makeRepo()
     const target = join(root, "picks", at)
@@ -117,7 +117,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(own)).toEqual(kept)
   })
 
-  it("with --watch", async () => {
+  it.skipIf(!POSIX)("with --watch", async () => {
     const { at, own, kept, change, next } = makeRepo()
     const target = join(root, "picks", at)
     const proc = Bun.spawn([...CLI, `${at}/tree/main`, target, "--watch", "1s"], {
@@ -152,7 +152,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(own)).toEqual(kept)
   })
 
-  it("with --watch, one sync at a time", async () => {
+  it.skipIf(!POSIX)("with --watch, one sync at a time", async () => {
     const { at } = makeRepo()
     const target = join(root, "picks", at)
     const bin = join(root, `bin-${count++}`)
@@ -229,18 +229,21 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     return screen
   }
 
-  it.each(["a remote repo", "a local folder"])("with --interactive on %s", async (kind) => {
-    const { at, own, kept, change, next } = makeRepo()
-    const target = join(root, "picks", at)
-    await run(`${at}/tree/main`, target)
-    change()
-    const from = kind === "a remote repo" ? `${at}/tree/main` : join(root, "host", `${at}.git`)
-    await pickInTerminal(from, target, ".c")
-    expect(read(target)).toEqual(next)
-    expect(read(own)).toEqual(kept)
-  })
+  it.skipIf(!POSIX).each(["a remote repo", "a local folder"])(
+    "with --interactive on %s",
+    async (kind) => {
+      const { at, own, kept, change, next } = makeRepo()
+      const target = join(root, "picks", at)
+      await run(`${at}/tree/main`, target)
+      change()
+      const from = kind === "a remote repo" ? `${at}/tree/main` : join(root, "host", `${at}.git`)
+      await pickInTerminal(from, target, ".c")
+      expect(read(target)).toEqual(next)
+      expect(read(own)).toEqual(kept)
+    },
+  )
 
-  it("with --interactive on one file in a folder", async () => {
+  it.skipIf(!POSIX)("with --interactive on one file in a folder", async () => {
     const { at, own, kept, change } = makeRepo()
     const target = join(root, "picks", at)
     await run(`${at}/tree/main`, target)
@@ -252,7 +255,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(own)).toEqual(kept)
   })
 
-  it("with --interactive on a file address", async () => {
+  it.skipIf(!POSIX)("with --interactive on a file address", async () => {
     const { at, own, kept, change } = makeRepo()
     const target = join(root, "picks", at)
     await run(`${at}/tree/main`, target)
@@ -264,7 +267,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(own)).toEqual(kept)
   })
 
-  it("with --interactive on one link in a folder", async () => {
+  it.skipIf(!POSIX)("with --interactive on one link in a folder", async () => {
     const dir = join(root, `inner-${count++}`)
     write(dir, { "own/note.txt": "mine", "src/deep/file.txt": "file" })
     fs.symlinkSync("nowhere", join(dir, "src", "deep", "link"))
@@ -275,7 +278,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(join(dir, "own"))).toEqual({ "note.txt": "mine" })
   })
 
-  it("but not a folder of the user, with --interactive on a link", async () => {
+  it.skipIf(!POSIX)("but not a folder of the user, with --interactive on a link", async () => {
     const dir = join(root, `folder-${count++}`)
     write(dir, { "src/file.txt": "new", "out/file.txt": "old", "out/link/note.txt": "mine" })
     fs.symlinkSync("file.txt", join(dir, "src", "link"))
@@ -285,7 +288,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(join(dir, "out"))).toEqual({ "file.txt": "new", "link/note.txt": "mine" })
   })
 
-  it.each(["a remote repo", "a local folder"])(
+  it.skipIf(!POSIX).each(["a remote repo", "a local folder"])(
     "but nothing with --interactive on %s, without -o",
     async (kind) => {
       const { at } = makeRepo()
@@ -299,17 +302,18 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
   )
 
   // With no target typed, or a file address, GitPick names the folder itself.
-  it.each([
+  const chosen = [
     ["a folder", "/tree/main/folder"],
     ["a repo", ""],
     ["a repo with --interactive", ""],
     ["a file address with --interactive", "/blob/main/folder"],
-  ])("at the name that GitPick chose for %s", async (kind, rest) => {
+  ].filter(([kind]) => POSIX || !kind.endsWith("--interactive"))
+  it.each(chosen)("at the name that GitPick chose for %s", async (kind, rest) => {
     const { at, own, kept, change, next } = makeRepo()
     const cwd = join(root, "cwd", at)
     const name = rest ? "folder" : at.split("/")[1]
     fs.mkdirSync(cwd, { recursive: true })
-    fs.symlinkSync(join(own, "folder"), join(cwd, name))
+    fs.symlinkSync(join(own, "folder"), join(cwd, name), "dir")
     change()
     if (kind.endsWith("--interactive")) await pickInTerminal(at + rest, null, ".c", true, cwd)
     else await runIn(cwd, at + rest, "-o")
@@ -323,7 +327,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     const { at, own, change } = makeRepo()
     const cwd = join(root, "cwd", at)
     fs.mkdirSync(cwd, { recursive: true })
-    fs.symlinkSync(join(own, "folder"), join(cwd, "folder"))
+    fs.symlinkSync(join(own, "folder"), join(cwd, "folder"), "dir")
     change()
     for (const from of ["tree/main/folder", "blob/main/file.txt"])
       await runIn(cwd, `${at}/${from}`, "folder", "-o")
@@ -331,7 +335,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(join(own, "folder"))).toEqual({ "file.txt": "new", "new.txt": "new" })
   })
 
-  it("but not the target folder itself, with --interactive", async () => {
+  it.skipIf(!POSIX)("but not the target folder itself, with --interactive", async () => {
     const dir = join(root, `linked-${count++}`)
     write(dir, { "src/file.txt": "file", "real/other.txt": "other" })
     fs.symlinkSync("file.txt", join(dir, "src", "a-link"))
@@ -344,7 +348,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     expect(read(join(dir, "real"))).toEqual(picked)
   })
 
-  it.each([
+  it.skipIf(!POSIX).each([
     ["a link to the source", ".", ".", "Source and target directories are the same"],
     ["a link to a folder in it", "folder", ".", "Target directory is inside the source directory"],
     ["a new folder in such a link", ".", "a/b", "Target directory is inside the source directory"],
@@ -367,7 +371,7 @@ describe.skipIf(!POSIX)("a second pick replaces a link of the first", () => {
     const real = join(root, "real", at)
     write(real, { "other.txt": "other", "folder/other.txt": "other" })
     fs.mkdirSync(dirname(target), { recursive: true })
-    fs.symlinkSync(real, target)
+    fs.symlinkSync(real, target, "dir")
     change()
     await run(`${at}/tree/main`, target, "-o")
     expect(fs.lstatSync(target).isSymbolicLink()).toBe(true)

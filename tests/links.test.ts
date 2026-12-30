@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import { gzipSync } from "node:zlib"
 
 import { cloneAction } from "../bin/utils/clone-action"
+import { LINKS_AS_FILES, makeCloneLinks } from "../bin/utils/clone-links"
 import { copyDir, createCopyContext } from "../bin/utils/copy-dir"
 import { reanchorIfPathMissing } from "../bin/utils/resolve-ref"
 
@@ -36,7 +37,7 @@ const makeRepo = (name: string, files: Record<string, string>, links: Record<str
   }
   for (const [link, to] of Object.entries(links)) {
     fs.mkdirSync(dirname(join(dir, link)), { recursive: true })
-    fs.symlinkSync(to, join(dir, link))
+    fs.symlinkSync(to, join(dir, link), "file")
   }
   git(dir, "init", "-q", "-b", "main")
   git(dir, "add", "-A", "-f")
@@ -73,9 +74,11 @@ beforeAll(() => {
     // GitPick takes no token of this machine.
     GITHUB_TOKEN: "",
     GH_TOKEN: "",
+    TEMP: join(root, "tmp"),
+    TMP: join(root, "tmp"),
     TMPDIR: join(root, "tmp"),
-    GIT_CONFIG_COUNT: "4",
-    GIT_CONFIG_KEY_0: `url.file://${join(root, "host")}/.insteadOf`,
+    GIT_CONFIG_COUNT: "6",
+    GIT_CONFIG_KEY_0: `url.file://${join(root, "host").replaceAll("\\", "/")}/.insteadOf`,
     GIT_CONFIG_VALUE_0: "https://github.com/",
     GIT_CONFIG_KEY_1: "commit.gpgsign",
     GIT_CONFIG_VALUE_1: "false",
@@ -83,8 +86,11 @@ beforeAll(() => {
     GIT_CONFIG_VALUE_2: "false",
     GIT_CONFIG_KEY_3: "http.proxy",
     GIT_CONFIG_VALUE_3: "http://127.0.0.1:1",
+    GIT_CONFIG_KEY_4: "core.symlinks",
+    GIT_CONFIG_VALUE_4: "true",
+    GIT_CONFIG_KEY_5: "protocol.file.allow",
+    GIT_CONFIG_VALUE_5: "always",
   }
-  if (!POSIX) return
   makeRepo(
     "repo",
     {
@@ -117,7 +123,7 @@ beforeAll(() => {
 
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-describe.skipIf(!POSIX)("a pick that is a link", () => {
+describe("a pick that is a link", () => {
   it.each(["blob/main/in.txt", "blob/main/in-two.txt", "blob/main/folder/up.txt"])(
     "%s gives the file in the repo",
     async (at) => {
@@ -154,7 +160,7 @@ describe.skipIf(!POSIX)("a pick that is a link", () => {
   })
 })
 
-describe.skipIf(!POSIX)("a folder with links", () => {
+describe("a folder with links", () => {
   it("keeps every link as it is", async () => {
     const t = target()
     const { exitCode } = await run("owner/repo/tree/main", t)
@@ -162,9 +168,62 @@ describe.skipIf(!POSIX)("a folder with links", () => {
     expect(fs.readlinkSync(join(t, "in.txt"))).toBe("file.txt")
     expect(fs.readlinkSync(join(t, "indir"))).toBe("folder")
     expect(fs.readlinkSync(join(t, "out.txt"))).toBe(join(beside, "note.txt"))
-    expect(fs.readlinkSync(join(t, "climb.txt"))).toBe("../climbed.txt")
-    expect(fs.readlinkSync(join(t, "conf.txt"))).toBe(".git/config")
+    expect(fs.readlinkSync(join(t, "climb.txt"))).toBe(join("..", "climbed.txt"))
+    expect(fs.readlinkSync(join(t, "conf.txt"))).toBe(join(".git", "config"))
     expect(fs.readlinkSync(join(t, "gitdir"))).toBe(".git")
+    expect(fs.readFileSync(join(t, "indir", "inner.txt"), "utf8")).toBe("inner")
+  })
+
+  it("--commit takes each link as a link", async () => {
+    const t = target()
+    const { output } = await run("owner/repo/tree/main", t, "--commit", "pick")
+    expect(output).not.toContain("Skipping")
+    const modes = git(t, "ls-tree", "-r", "HEAD").trim().split("\n")
+    const links = modes.filter((l) => l.startsWith("120000 ")).map((l) => l.split("\t")[1])
+    expect(links).toEqual(
+      git(join(root, "host", "owner", "repo.git"), "ls-tree", "-r", "HEAD")
+        .split("\n")
+        .filter((l) => l.startsWith("120000 "))
+        .map((l) => l.split("\t")[1]),
+    )
+    expect(git(t, "show", "HEAD:folder/up.txt")).toBe("../file.txt")
+  })
+
+  it("-r keeps the links of a submodule", async () => {
+    const sub = makeRepo(
+      "sub",
+      { "file.txt": "sub", "two/a.txt": "a" },
+      { "two/up": "../file.txt" },
+    )
+    const dir = makeRepo("outer", { "file.txt": "outer" }, { link: "file.txt" })
+    fs.writeFileSync(join(dir, ".gitmodules"), '[submodule "sub"]\npath = sub\nurl = ../sub.git\n')
+    git(
+      dir,
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${git(sub, "rev-parse", "HEAD").trim()},sub`,
+    )
+    git(dir, "add", ".gitmodules")
+    git(dir, "commit", "-q", "-m", "submodule")
+    git(dir, "branch", "v/next")
+    for (const branch of ["main", "v/next"]) {
+      const t = target()
+      const { exitCode } = await run(`owner/outer/tree/${branch}`, t, "-r")
+      expect(exitCode).toBe(0)
+      expect(fs.readlinkSync(join(t, "link"))).toBe("file.txt")
+      expect(fs.readlinkSync(join(t, "sub", "two", "up"))).toBe(join("..", "file.txt"))
+      expect(fs.readFileSync(join(t, "sub", "two", "up"), "utf8")).toBe("sub")
+    }
+
+    // One list of git names the links of every submodule too.
+    const clone = join(root, "outer-clone")
+    const from = "https://github.com/owner/outer.git"
+    git(root, ...LINKS_AS_FILES, "clone", "-q", "--recursive", from, clone)
+    const links = [join(clone, "link"), join(clone, "sub", "two", "up")]
+    for (const link of links) expect(fs.lstatSync(link).isFile()).toBe(true)
+    await makeCloneLinks(clone, "", true)
+    for (const link of links) expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
   })
 
   it("counts a link as itself in the --verbose size", async () => {
@@ -177,7 +236,7 @@ describe.skipIf(!POSIX)("a folder with links", () => {
     const { output } = await run("owner/repo/tree/main", target(), "--tree")
     delete env.FORCE_COLOR
     expect(output).toContain("-> \x1b[36mfolder\x1b[39m\n")
-    expect(output).toContain("-> \x1b[36m../folder\x1b[39m\n")
+    expect(output).toContain(`-> \x1b[36m${join("..", "folder")}\x1b[39m\n`)
     expect(output).toContain(`-> ${join(beside, "folder")}\n`)
   })
 
@@ -381,7 +440,7 @@ describe("symlink() always gets a type", () => {
       const text = await Bun.file(join("bin", file)).text()
       calls.push(...(text.match(/\bsymlink(Sync)?\(\w.*\)$/gm) ?? []))
     }
-    expect(calls.length).toBe(3)
+    expect(calls.length).toBe(4)
     for (const call of calls) expect(call).toMatch(/^symlink\(\w+, \w+, ("file"|type)\)$/)
   })
 
@@ -428,7 +487,7 @@ const tarEntry = (name: string, type: string, linkname = "", text = "") => {
   return Buffer.concat([h, Buffer.from(text.padEnd(Math.ceil(text.length / 512) * 512, "\0"))])
 }
 
-describe.skipIf(!POSIX)("a path that leads outside is not a path of the repo", () => {
+describe("a path that leads outside is not a path of the repo", () => {
   const withEnv = async <T>(work: () => Promise<T>) => {
     const old = { ...process.env }
     Object.assign(process.env, env)
@@ -477,7 +536,7 @@ describe.skipIf(!POSIX)("a path that leads outside is not a path of the repo", (
     git(dir, "tag", "v")
     git(dir, "switch", "-q", "-c", "v/next")
     const clone = join(root, "tagged-clone")
-    git(root, "clone", "-q", "--branch", "v", dir, clone)
+    git(root, "clone", "-q", "--config", "core.symlinks=true", "--branch", "v", dir, clone)
     const config = { branch: "v", path: "next", refSegments: ["v", "next"] }
     expect(await reanchorIfPathMissing(dir, clone, config, false, "shallow")).not.toBeNull()
     expect(config).toMatchObject({ branch: "v/next", path: "" })

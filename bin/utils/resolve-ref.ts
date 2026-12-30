@@ -1,8 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 
 import spawn from "@/external/nano-spawn"
+import { LINKS_AS_FILES, makeCloneLinks } from "@/utils/clone-links"
 import { NO_BARE_REPO } from "@/utils/no-bare-repo"
 import { resolveInside } from "@/utils/resolve-inside"
 import { splitToken } from "@/utils/split-token"
@@ -117,7 +117,7 @@ const isDetachedHead = async (repoDir: string): Promise<boolean> => {
 export const resolveAndCheckout = async (
   repoDir: string,
   config: RefConfig,
-  auth: string[] = [],
+  settings: string[] = [],
 ): Promise<void> => {
   if (config.refSegments?.length) {
     const resolved = await resolveRefFromClone(repoDir, config.refSegments)
@@ -127,27 +127,8 @@ export const resolveAndCheckout = async (
     }
   }
   // Git LFS downloads its files in the checkout, so that takes the token too.
-  await spawn("git", [...auth, "checkout", config.branch], { cwd: repoDir })
+  await spawn("git", [...settings, "checkout", config.branch], { cwd: repoDir })
 }
-
-// Git for Windows turns symlinks off by default, so turn them on where the OS can make them.
-const probeForceSymlinkArgs = (): string[] => {
-  if (process.platform !== "win32") return [] // git auto-detects symlink support
-  const probe = path.join(os.tmpdir(), `gitpick-symlink-probe-${process.pid}`)
-  try {
-    fs.rmSync(probe, { force: true })
-    fs.symlinkSync("gitpick-symlink-probe-target", probe)
-    fs.rmSync(probe, { force: true })
-    // --config persists into the clone config, so the full-clone fallback honors it
-    return ["--config", "core.symlinks=true"]
-  } catch {
-    return [] // symlink-hostile host: keep git's stub default
-  }
-}
-
-// Memoized: the probe runs once per process, on the clone path only.
-let cachedForceSymlinkArgs: string[] | undefined
-const forceSymlinkCloneArgs = (): string[] => (cachedForceSymlinkArgs ??= probeForceSymlinkArgs())
 
 // Clone `config.branch` cheaply (shallow, single-branch). If that fails — the
 // usual cause is a slash branch that got split into branch + path, so the guess
@@ -161,11 +142,12 @@ export const cloneShallowOrFull = async (
 ): Promise<"shallow" | "full"> => {
   const { url, auth } = splitToken(repoUrl)
   const recurse = recursive ? ["--recursive"] : []
-  // A recursive clone keeps the machine's own git setting.
-  const forceSymlinkArgs = recursive ? [] : forceSymlinkCloneArgs()
+  const ownLinks = process.platform === "win32"
+  const settings = ownLinks ? [...auth, ...LINKS_AS_FILES] : auth
+  let strategy: "shallow" | "full" = "shallow"
   try {
     await spawn("git", [
-      ...auth,
+      ...settings,
       "clone",
       url,
       tempDir,
@@ -175,14 +157,14 @@ export const cloneShallowOrFull = async (
       "1",
       "--single-branch",
       ...recurse,
-      ...forceSymlinkArgs,
     ])
-    return "shallow"
   } catch {
-    await spawn("git", [...auth, "clone", url, tempDir, ...recurse, ...forceSymlinkArgs])
-    await resolveAndCheckout(tempDir, config, auth)
-    return "full"
+    await spawn("git", [...settings, "clone", url, tempDir, ...recurse])
+    await resolveAndCheckout(tempDir, config, settings)
+    strategy = "full"
   }
+  if (ownLinks) await makeCloneLinks(tempDir, config.path, recursive)
+  return strategy
 }
 
 // The optimistic `--branch` guess also matches tags, so a tag can shadow a

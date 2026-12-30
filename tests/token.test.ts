@@ -4,6 +4,7 @@ import fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
+import { LINKS_AS_FILES } from "../bin/utils/clone-links"
 import { getDefaultBranch } from "../bin/utils/get-default-branch"
 import { NO_BARE_REPO } from "../bin/utils/no-bare-repo"
 import { cloneShallowOrFull, reanchorIfPathMissing } from "../bin/utils/resolve-ref"
@@ -64,6 +65,7 @@ const call = (name: string) => [
   ...(name === "ls-remote" ? NO_BARE_REPO : []),
   "-c",
   `url.https://${TOKEN}%3D@github.com/owner/.insteadOf=https://github.com/owner/`,
+  ...(POSIX || name === "ls-remote" ? [] : LINKS_AS_FILES),
   "https://github.com/owner/repo.git",
 ]
 
@@ -125,7 +127,7 @@ describe("no file of a clone holds the token", () => {
     expect(url).toBe("https://github.com/owner/repo.git")
     expect(calls).toEqual([
       ...Array(clones).fill(call("clone")),
-      ...(strategy === "full" ? [call("checkout").slice(0, 3)] : []),
+      ...(strategy === "full" ? [call("checkout").slice(0, -1)] : []),
     ])
   })
 

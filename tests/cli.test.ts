@@ -1470,6 +1470,7 @@ describe("integrity — .git exclusion, symlinks, content", () => {
         expect(exitCode).toBe(0)
         expect(readlinkSync(join(t, "symlink.txt"))).toBe("file.txt")
         expect(readlinkSync(join(t, "symdir"))).toBe("folder")
+        expect(readFileSync(join(t, "symdir", "nested.txt"), "utf-8").trim()).toBe("nested file")
       } finally {
         if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
         else process.env.GIT_CONFIG_GLOBAL = before
