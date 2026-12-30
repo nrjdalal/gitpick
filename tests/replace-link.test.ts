@@ -18,8 +18,9 @@ let root: string
 let env: Record<string, string | undefined>
 let count = 0
 
+// With links off, as in Git for Windows, git keeps a changed link as a link.
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, env, stdio: "pipe" })
+  execFileSync("git", ["-c", "core.symlinks=true", ...args], { cwd, env, stdio: "pipe" })
 
 const write = (dir: string, files: Record<string, string>) => {
   for (const [file, text] of Object.entries(files)) {
@@ -115,6 +116,33 @@ describe("a second pick replaces a link of the first", () => {
     expect((await run(`${at}/tree/main`, target, flag)).exitCode).toBe(0)
     expect(read(target)).toEqual(next)
     expect(read(own)).toEqual(kept)
+  })
+
+  it("with --commit, which then takes the file as a file", async () => {
+    const { at, change } = makeRepo()
+    const target = join(root, "picks", at)
+    const modes = () =>
+      git(target, "ls-tree", "-r", "HEAD")
+        .toString()
+        .trim()
+        .split("\n")
+        .map((line) => `${line.slice(0, 6)} ${line.split("\t")[1]}`)
+    await run(`${at}/tree/main`, target, "--commit", "links")
+    expect(modes()).toEqual([
+      "120000 deep/folder",
+      "120000 file.txt",
+      "120000 folder",
+      "100644 same.txt",
+    ])
+    change()
+    await run(`${at}/tree/main`, target, "-o", "--commit", "files")
+    expect(modes()).toEqual([
+      "100644 deep/folder/new.txt",
+      "100644 deep/folder/two.txt",
+      "100644 file.txt",
+      "100644 folder/new.txt",
+      "100644 same.txt",
+    ])
   })
 
   it.skipIf(!POSIX)("with --watch", async () => {

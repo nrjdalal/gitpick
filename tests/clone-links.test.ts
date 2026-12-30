@@ -82,6 +82,24 @@ describe("makeCloneLinks", () => {
     }
   })
 
+  it("makes links that lead to a folder, and through it to a file", async () => {
+    const clone = makeClone(
+      { "a-link": "b-link", "b-link": "folder", "c-link": "b-link/text" },
+      { "folder/text": "text" },
+    )
+    await makeCloneLinks(clone)
+    // In Node, as GitPick runs, with the calls that -i makes.
+    const look = `const fs = require("node:fs")
+      const see = (at) => (fs.statSync(at).isDirectory() ? "folder" : fs.readFileSync(at, "utf8"))
+      const all = process.argv.slice(1).map((at) => {
+        try { return see(at) } catch (err) { return err.code }
+      })
+      console.log(JSON.stringify(all))`
+    const paths = ["a-link", "b-link", "a-link/text", "b-link/text", "c-link"]
+    const seen = execFileSync("node", ["-e", look, ...paths], { cwd: clone }).toString()
+    expect(JSON.parse(seen)).toEqual(["folder", "folder", "text", "text", "text"])
+  })
+
   it("leaves a file by a link's name that holds something else", async () => {
     fs.writeFileSync(join(clone, "a link"), "other")
     await makeCloneLinks(clone)
