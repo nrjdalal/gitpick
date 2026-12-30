@@ -152,6 +152,7 @@ describe("a second pick replaces a link of the first", () => {
     fs.symlinkSync("note.txt", join(target, "link"), "file")
     git(target, "init", "-q", "-b", "main")
     git(target, "config", "core.symlinks", "false")
+    git(target, "config", "commit.gpgsign", "false")
     git(target, "config", "user.name", "test")
     git(target, "config", "user.email", "test@gitpick.dev")
     git(target, "add", "-A")
