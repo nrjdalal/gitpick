@@ -3,6 +3,9 @@ import os from "node:os"
 import path from "node:path"
 
 import spawn from "@/external/nano-spawn"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
+import { resolveInside } from "@/utils/resolve-inside"
+import { splitToken } from "@/utils/split-token"
 
 type RefConfig = { branch: string; path: string; refSegments?: string[] }
 
@@ -56,7 +59,15 @@ const localRefs = async (repoDir: string): Promise<Set<string>> => {
 // lists every branch/tag on the remote. Annotated tags also emit a `^{}`
 // peeled line — strip that suffix so the tag name matches.
 const remoteRefs = async (repoUrl: string): Promise<Set<string>> => {
-  const { stdout } = await spawn("git", ["ls-remote", "--heads", "--tags", repoUrl])
+  const { url, auth } = splitToken(repoUrl)
+  const { stdout } = await spawn("git", [
+    ...NO_BARE_REPO,
+    ...auth,
+    "ls-remote",
+    "--heads",
+    "--tags",
+    url,
+  ])
 
   const refs = new Set<string>()
   for (const line of stdout.split("\n")) {
@@ -103,7 +114,11 @@ const isDetachedHead = async (repoDir: string): Promise<boolean> => {
 // the longest ref the URL's segments actually match. With nothing to
 // disambiguate it degrades to a plain `git checkout <branch>`, preserving
 // SHA/single-segment behavior.
-export const resolveAndCheckout = async (repoDir: string, config: RefConfig): Promise<void> => {
+export const resolveAndCheckout = async (
+  repoDir: string,
+  config: RefConfig,
+  auth: string[] = [],
+): Promise<void> => {
   if (config.refSegments?.length) {
     const resolved = await resolveRefFromClone(repoDir, config.refSegments)
     if (resolved) {
@@ -111,7 +126,8 @@ export const resolveAndCheckout = async (repoDir: string, config: RefConfig): Pr
       config.path = resolved.path
     }
   }
-  await spawn("git", ["checkout", config.branch], { cwd: repoDir })
+  // Git LFS downloads its files in the checkout, so that takes the token too.
+  await spawn("git", [...auth, "checkout", config.branch], { cwd: repoDir })
 }
 
 // Git for Windows turns symlinks off by default, so turn them on where the OS can make them.
@@ -143,13 +159,15 @@ export const cloneShallowOrFull = async (
   config: RefConfig,
   recursive?: boolean,
 ): Promise<"shallow" | "full"> => {
+  const { url, auth } = splitToken(repoUrl)
   const recurse = recursive ? ["--recursive"] : []
   // A recursive clone keeps the machine's own git setting.
   const forceSymlinkArgs = recursive ? [] : forceSymlinkCloneArgs()
   try {
     await spawn("git", [
+      ...auth,
       "clone",
-      repoUrl,
+      url,
       tempDir,
       "--branch",
       config.branch,
@@ -161,8 +179,8 @@ export const cloneShallowOrFull = async (
     ])
     return "shallow"
   } catch {
-    await spawn("git", ["clone", repoUrl, tempDir, ...recurse, ...forceSymlinkArgs])
-    await resolveAndCheckout(tempDir, config)
+    await spawn("git", [...auth, "clone", url, tempDir, ...recurse, ...forceSymlinkArgs])
+    await resolveAndCheckout(tempDir, config, auth)
     return "full"
   }
 }
@@ -189,7 +207,7 @@ export const reanchorIfPathMissing = async (
 ): Promise<"shallow" | "full" | null> => {
   if (strategy === "full") return null
   if (!config.refSegments || config.refSegments.length <= 1) return null
-  if (fs.existsSync(path.join(tempDir, config.path))) return null
+  if (fs.existsSync(resolveInside(tempDir, path.join(tempDir, config.path)) ?? "")) return null
   if (!(await isDetachedHead(tempDir))) return null
 
   const resolved = await resolveRefFromRemote(repoUrl, config.refSegments)

@@ -21,7 +21,7 @@ Run the whole suite (build + tests):
 bun run test
 ```
 
-**Filesystem note (WSL/Windows):** picksuite's `main` carries two symlinks (`symlink.txt`, `symdir`) that back the whole-repo tree snapshots, so the suite must run on a symlink-capable filesystem. On WSL, clone into your Linux home (`~`, ext4), not a `/mnt/*` Windows-drive mount - DrvFs can't create symlinks, so dozens of snapshot and symlink-integrity tests fail there through no fault of the CLI.
+**Filesystem note (WSL/Windows):** picksuite's `main` carries two symlinks (`symlink.txt`, `symdir`) that back the whole-repo tree snapshots. The suite writes its artifacts under `os.tmpdir()` (`/tmp`, ext4 on WSL) rather than the checkout directory, so symlinks work and the tests pass even when the repo is cloned on a `/mnt/*` Windows-drive mount (DrvFs). On WSL, macOS, and Linux that needs no setup - run `bun run test` from anywhere. Native Windows needs symlink creation enabled (Developer Mode) and git's `core.symlinks=true`, which Git for Windows leaves off by default; GitHub's Windows CI has both on. A Windows `bun` started from a WSL shell counts as native Windows.
 
 ## Performance — always benchmark with hyperfine
 
@@ -54,4 +54,8 @@ Keep the common single-segment pick **network-free**. Guess optimistically (firs
 - `bin/utils/transform-url.ts` — parse any host URL into a config (`branch`, `path`, `refSegments`, …).
 - `bin/utils/clone-action.ts` — clone + copy for the default single-pick path.
 - `bin/utils/resolve-ref.ts` — slash-branch / tag-shadow ref resolution.
-- `bin/utils/copy-dir.ts` — recursive copy that honors `.gitpickignore`.
+- `bin/utils/copy-dir.ts` — recursive copy that honors `.gitpickignore`. It makes links last, and writes a file or a folder in place of a link in the target, never through it. Call its `clearLinks` before you write into a target.
+- `bin/utils/resolve-inside.ts` — follows a link only when it stays inside the repo. Use it before you follow a link from a cloned repo. `linkType` gives the type `symlink()` takes on Windows.
+- `bin/utils/find-program.ts` — on Windows, finds a program in the absolute folders of `PATH`. `spawn` starts every program through it.
+- `bin/utils/no-bare-repo.ts` — the setting that keeps git from taking a picked folder for a repository. A git call that looks for a repository in a folder of the user starts with it.
+- `bin/utils/split-token.ts` — takes the token out of a repo address and gives it to one git call. Every git call that takes such an address goes through it.

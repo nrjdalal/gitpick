@@ -141,7 +141,7 @@ describe("createCopyContext anchors ignores at the picked root", () => {
     const ctx = createCopyContext(root)
     const src = join(root, "packages", "app")
     const dest = join(root, "dest")
-    await copyDir(src, dest, undefined, ctx)
+    await copyDir(src, dest, ctx)
     expect(existsSync(join(dest, "main.ts"))).toBe(true)
     expect(existsSync(join(dest, "dist"))).toBe(false) // packages/app/dist/
     expect(existsSync(join(dest, ".env"))).toBe(false) // *.env

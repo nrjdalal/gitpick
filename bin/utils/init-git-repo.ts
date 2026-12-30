@@ -4,6 +4,7 @@ import path from "node:path"
 
 import spawn from "@/external/nano-spawn"
 import { yellow } from "@/external/yoctocolors"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
 import { tempName } from "@/utils/temp-name"
 
 // git's own explanation for a failure (missing identity, nothing to commit, an
@@ -49,9 +50,11 @@ export const initGitRepo = async (
     return
   }
 
+  const git = (...args: string[]) => spawn("git", [...NO_BARE_REPO, ...args], { cwd: repoPath })
+
   if (!fs.existsSync(path.join(repoPath, ".git"))) {
     try {
-      await spawn("git", ["init"], { cwd: repoPath })
+      await git("init")
     } catch (err: any) {
       // Never let an init failure undo the successful clone.
       if (!silent) console.log(yellow(`\nSkipping git init — git reported:\n${gitReason(err)}`))
@@ -76,31 +79,29 @@ export const initGitRepo = async (
     // paths/cloned tree — so unrelated contents of a pre-existing target
     // directory are never swept into the commit. `--force` so a `.gitignore`
     // that rode along in the clone can't abort staging of files the user
-    // explicitly asked to pick.
+    // explicitly asked to pick. git reads a name as a pattern, so a file named "*"
+    // would add every file: `--literal-pathspecs` takes each name as it is.
+    const add = (...args: string[]) => git("--literal-pathspecs", "add", "--force", ...args)
     if (isFile) {
-      await spawn("git", ["add", "--force", "--", path.basename(targetPath)], { cwd: repoPath })
+      await add("--", path.basename(targetPath))
     } else {
       // Normalize Windows "\" separators to "/" so paths match git's index.
       const specs = (stagePaths ?? []).map((p) => p.split(path.sep).join("/"))
       // Feed the cloned paths through a NUL-delimited pathspec file so a huge
       // picked tree can't overflow the argv limit (E2BIG). `--pathspec-file-nul`
-      // takes entries literally. `--pathspec-from-file` needs git >= 2.25, so
+      // takes entries unquoted. `--pathspec-from-file` needs git >= 2.25, so
       // fall back to passing paths as argv on older git (fine at typical sizes).
       const listFile = path.join(os.tmpdir(), tempName("gitpick-add-"))
       await fs.promises.writeFile(listFile, specs.join("\0"))
       try {
-        await spawn(
-          "git",
-          ["add", "--force", `--pathspec-from-file=${listFile}`, "--pathspec-file-nul"],
-          { cwd: repoPath },
-        )
+        await add(`--pathspec-from-file=${listFile}`, "--pathspec-file-nul")
       } catch {
-        await spawn("git", ["add", "--force", "--", ...specs], { cwd: repoPath })
+        await add("--", ...specs)
       } finally {
         await fs.promises.rm(listFile, { force: true })
       }
     }
-    await spawn("git", ["commit", "-m", message], { cwd: repoPath })
+    await git("commit", "-m", message)
   } catch (err: any) {
     if (!silent) console.log(yellow(`\nSkipping commit — git reported:\n${gitReason(err)}`))
   }

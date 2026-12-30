@@ -3,6 +3,7 @@ import path from "node:path"
 
 import { highlightText } from "@/external/speed-highlight"
 import { bold, cyan, dim, green, yellow } from "@/external/yoctocolors"
+import { OUTSIDE_MESSAGE, resolveInside } from "@/utils/resolve-inside"
 
 const EXT_TO_LANG: Record<string, string> = {
   ".js": "js",
@@ -333,6 +334,7 @@ export function interactivePicker(
   entries: TreeEntry[],
   label: string,
   basePath?: string,
+  repoRoot: string | undefined = basePath,
 ): Promise<string[]> {
   return new Promise((resolve) => {
     const tree = buildTree(entries)
@@ -515,11 +517,10 @@ export function interactivePicker(
       // Remove stdin listener immediately to prevent race during async highlight
       stdin.removeListener("data", onKey)
 
-      const resolvedPath =
-        node.type === "symlink" ? resolveSymlinkPath(node.path, node.linkTarget) : node.path
-      const filePath = path.join(basePath!, resolvedPath)
+      const filePath = resolveInside(repoRoot!, path.join(basePath!, node.path))
       let content: string
       try {
+        if (!filePath) throw new Error(OUTSIDE_MESSAGE)
         const stat = fs.statSync(filePath)
         if (stat.isDirectory()) {
           content = dim("(directory)")

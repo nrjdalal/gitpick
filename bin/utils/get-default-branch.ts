@@ -1,7 +1,10 @@
 import spawn from "@/external/nano-spawn"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
+import { splitToken } from "@/utils/split-token"
 
-export const getDefaultBranch = async (url: string) => {
-  const remotes = (await spawn("git", ["ls-remote", url])).stdout
+export const getDefaultBranch = async (repoUrl: string) => {
+  const { url, auth } = splitToken(repoUrl)
+  const remotes = (await spawn("git", [...NO_BARE_REPO, ...auth, "ls-remote", url])).stdout
   const headHash = remotes.match(/(.+)\s+HEAD/)?.[1]
   const branch = remotes.match(new RegExp(`${headHash}\\s+refs/heads/(.+)`))?.[1]
   if (!branch) {

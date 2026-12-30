@@ -6,10 +6,12 @@ import spawn from "@/external/nano-spawn"
 import { spinner } from "@/external/yocto-spinner"
 import { cyan, dim } from "@/external/yoctocolors"
 import { activeTempPaths } from "@/utils/cleanup"
-import { copyDir } from "@/utils/copy-dir"
+import { clearLinks, copyDir, createCopyContext } from "@/utils/copy-dir"
 import { elapsedSeconds } from "@/utils/elapsed"
 import { fetchTarball } from "@/utils/fetch-tarball"
+import { NO_BARE_REPO } from "@/utils/no-bare-repo"
 import { fetchRawBlob } from "@/utils/raw-blob"
+import { OUTSIDE_MESSAGE, resolveInside } from "@/utils/resolve-inside"
 import { cloneShallowOrFull, reanchorIfPathMissing } from "@/utils/resolve-ref"
 import { tempName } from "@/utils/temp-name"
 import type { Host } from "@/utils/transform-url"
@@ -57,12 +59,13 @@ export const cloneAction = async (
     verbose?: boolean
   },
   targetPath: string,
+  ownName = false,
 ): Promise<CloneResult> => {
   const silent = options.tree || options.quiet
   const verbose = options.verbose && !silent
 
   if (process.platform === "win32") {
-    await spawn("git", ["config", "--global", "core.longpaths", "true"])
+    await spawn("git", [...NO_BARE_REPO, "config", "--global", "core.longpaths", "true"])
   }
 
   const displayUrl = `https://${config.host}/${config.owner}/${config.repository}.git`
@@ -142,7 +145,7 @@ export const cloneAction = async (
   if (
     canTarball &&
     (await fetchTarball(config, tempDir)) &&
-    fs.existsSync(path.join(tempDir, config.path))
+    fs.existsSync(resolveInside(tempDir, path.join(tempDir, config.path)) ?? "")
   ) {
     cloneStrategy = "tarball"
   } else {
@@ -163,16 +166,23 @@ export const cloneAction = async (
 
   const networkTime = elapsedSeconds(networkStart)
 
-  const sourcePath = path.resolve(tempDir, config.path)
+  const sourcePath = resolveInside(tempDir, path.join(tempDir, config.path))
+  if (!sourcePath) {
+    await fs.promises.rm(tempDir, { recursive: true, force: true })
+    throw new Error(OUTSIDE_MESSAGE)
+  }
 
   const sourceStat = await fs.promises.stat(sourcePath)
 
   let files: string[] = []
   const copyStart = performance.now()
 
+  if (ownName || !sourceStat.isDirectory())
+    await clearLinks(path.dirname(targetPath), path.basename(targetPath))
   if (sourceStat.isDirectory()) {
     await fs.promises.mkdir(targetPath, { recursive: true })
-    files = await copyDir(sourcePath, targetPath)
+    const context = { ...createCopyContext(sourcePath, tempDir), ownSrc: true }
+    files = await copyDir(sourcePath, targetPath, context)
   } else {
     await fs.promises.mkdir(path.dirname(targetPath), {
       recursive: true,
@@ -186,7 +196,7 @@ export const cloneAction = async (
   let totalSize = 0
   for (const file of files) {
     try {
-      const stat = await fs.promises.stat(path.join(targetPath, file))
+      const stat = await fs.promises.lstat(path.join(targetPath, file))
       totalSize += stat.size
     } catch {
       // single file (blob): targetPath is the file itself

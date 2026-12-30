@@ -1,20 +1,26 @@
-import { beforeAll, describe, expect, it } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readlinkSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 const CLI = ["node", resolve("dist/index.mjs")]
-const ARTIFACTS = ".test-artifacts"
+// Write artifacts under the OS temp dir (a native filesystem), not the repo/cwd.
+// On WSL that keeps them on the ext4 root (/tmp), where symlinks work, even when
+// gitpick is checked out on a /mnt Windows-drive mount. No probing, no
+// conditional skips; native Windows needs the setup in AGENTS.md.
+const ARTIFACTS = mkdtempSync(join(tmpdir(), "gitpick-cli-tests-"))
+afterAll(() => rmSync(ARTIFACTS, { recursive: true, force: true }))
 
 // --- helpers ---
 
@@ -23,8 +29,8 @@ function stripAnsi(s: string) {
   return s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b\]8;;[^\x07]*\x07/g, "")
 }
 
-async function run(args: string[], cwd?: string) {
-  const proc = Bun.spawn([...CLI, ...args], {
+async function run(args: string[], cwd?: string, cli: string[] = CLI) {
+  const proc = Bun.spawn([...cli, ...args], {
     stdout: "pipe",
     stderr: "pipe",
     cwd,
@@ -78,48 +84,6 @@ function getTree(dir: string) {
   if (!existsSync(dir)) return ""
   if (!lstatSync(dir).isDirectory()) return "(file)"
   return tree(dir).trimEnd()
-}
-
-// Some filesystems can't create symlinks - notably a WSL `/mnt/*` DrvFs mount of
-// a Windows drive. picksuite carries two symlinks that back the whole-repo
-// snapshots, so probe support once: where symlinks work we assert the exact tree
-// (full coverage); where they don't we verify the non-symlink structure and skip
-// the symlink-specific assertions, so the suite passes on any filesystem.
-function supportsSymlinks(): boolean {
-  const probe = join(ARTIFACTS, `.symlink-probe-${process.pid}`)
-  try {
-    mkdirSync(ARTIFACTS, { recursive: true })
-    rmSync(probe, { force: true })
-    symlinkSync("target", probe)
-    const ok = lstatSync(probe).isSymbolicLink()
-    rmSync(probe, { force: true })
-    return ok
-  } catch {
-    return false
-  }
-}
-
-// GITPICK_TEST_NO_SYMLINKS forces the symlink-incapable path, so it can be
-// exercised on a filesystem that does support symlinks (CI, local check).
-const SYMLINKS = !process.env.GITPICK_TEST_NO_SYMLINKS && supportsSymlinks()
-if (!SYMLINKS) {
-  console.warn(
-    "\n⚠ This filesystem can't create symlinks (e.g. a WSL /mnt DrvFs mount); " +
-      "symlink-specific assertions are skipped. Run on ext4/APFS - on WSL, clone into ~ - for full coverage.\n",
-  )
-}
-
-// Compare a rendered tree, tolerant of a symlink-incapable filesystem: there the
-// two picksuite symlinks can't reproduce, so only the non-symlink lines (the real
-// files/folders) are checked. Everywhere else the match is exact.
-function expectTree(actual: string, expected: string) {
-  if (SYMLINKS || !expected.includes(" -> ")) {
-    expect(actual).toBe(expected)
-    return
-  }
-  for (const line of expected.split("\n")) {
-    if (!line.includes(" -> ")) expect(actual).toContain(line)
-  }
 }
 
 // --- tree snapshots (sorted case-insensitive for bun's readdirSync) ---
@@ -210,7 +174,7 @@ async function cloneAndExpect(
   if (expectedTree === "(file)") {
     expect(lstatSync(t).isFile()).toBe(true)
   } else if (expectedTree) {
-    expectTree(getTree(t), expectedTree)
+    expect(getTree(t)).toBe(expectedTree)
   } else {
     expect(existsSync(t)).toBe(true)
   }
@@ -918,19 +882,19 @@ describe("transport fast path (opt-in via --fast)", () => {
     expect((content ?? "").length).toBeGreaterThan(0)
   }, 30000)
 
-  it("codeberg branch blob → raw with content", async () => {
+  it("codeberg branch blob → raw with content", { retry: 2, timeout: 30000 }, async () => {
     const { out, content } = await pickFile(
       ["https://codeberg.org/Codeberg/avatars/raw/branch/main/README.md"],
       "t-cb.md",
     )
     expect(out).toContain("raw (single GET)")
     expect((content ?? "").length).toBeGreaterThan(0)
-  }, 30000)
+  })
 
   // Regression guard for a review finding: the old codeberg URL hardcoded
   // /raw/branch/{ref}, which 404s for a tag and silently fell back to a clone.
   // The kind-less /raw/{ref}/ (a 303 fetch follows) must fast-path a tag too.
-  it("codeberg tag blob → raw, not a clone fallback", async () => {
+  it("codeberg tag blob → raw, not a clone fallback", { retry: 2, timeout: 30000 }, async () => {
     const { out, content } = await pickFile(
       ["https://codeberg.org/Codeberg/avatars/raw/tag/v1.0.0/README.md"],
       "t-cb-tag.md",
@@ -938,7 +902,7 @@ describe("transport fast path (opt-in via --fast)", () => {
     expect(out).toContain("raw (single GET)")
     expect(out).not.toContain("depth=")
     expect((content ?? "").length).toBeGreaterThan(0)
-  }, 30000)
+  })
 
   // A branch shadowed by a LONGER tag (picksuite: branch `shadow` + tag
   // `shadow/extra`) is the one case where the raw endpoint resolves the ref
@@ -969,7 +933,7 @@ describe("no prefix — gitpick <url> (without clone keyword)", () => {
     if (expectedTree === "(file)") {
       expect(lstatSync(t).isFile()).toBe(true)
     } else if (expectedTree) {
-      expectTree(getTree(t), expectedTree)
+      expect(getTree(t)).toBe(expectedTree)
     } else {
       expect(existsSync(t)).toBe(true)
     }
@@ -1465,19 +1429,19 @@ describe("integrity — .git exclusion, symlinks, content", () => {
     expect(existsSync(join(repoDir, ".git"))).toBe(false)
   })
 
-  it.skipIf(!SYMLINKS)("symlink.txt is a symlink", () => {
+  it("symlink.txt is a symlink", () => {
     expect(lstatSync(join(repoDir, "symlink.txt")).isSymbolicLink()).toBe(true)
   })
 
-  it.skipIf(!SYMLINKS)("symdir is a symlink", () => {
+  it("symdir is a symlink", () => {
     expect(lstatSync(join(repoDir, "symdir")).isSymbolicLink()).toBe(true)
   })
 
-  it.skipIf(!SYMLINKS)("symlink.txt → file.txt", () => {
+  it("symlink.txt → file.txt", () => {
     expect(readlinkSync(join(repoDir, "symlink.txt"))).toBe("file.txt")
   })
 
-  it.skipIf(!SYMLINKS)("symdir → folder", () => {
+  it("symdir → folder", () => {
     expect(readlinkSync(join(repoDir, "symdir"))).toBe("folder")
   })
 
@@ -1559,7 +1523,7 @@ describe("config — .gitpick.jsonc", () => {
 
       const expected = CONFIG_TREES[i]
       if (expected) {
-        expectTree(getTree(dir), expected)
+        expect(getTree(dir)).toBe(expected)
       }
     })
   }
@@ -1573,7 +1537,11 @@ describe("--tree output", () => {
   function parseTreeOutput(output: string) {
     const stripped = stripAnsi(output).trim()
     const lines = stripped.split("\n")
-    return { header: lines[0], tree: lines.slice(1).join("\n") }
+    // The header abbreviates a home-dir target as `~/...`. On Windows
+    // os.tmpdir() — where ARTIFACTS lives — sits under the home dir, so expand
+    // the `~` back to keep the absolute-path assertions platform-independent.
+    const header = lines[0].replace(/^~(?=\/)/, homedir())
+    return { header, tree: lines.slice(1).join("\n") }
   }
 
   const fwd = (s: string) => s.replaceAll("\\", "/")
@@ -1588,7 +1556,7 @@ describe("--tree output", () => {
     ])
     expect(exitCode).toBe(0)
     const { header, tree } = parseTreeOutput(output)
-    expect(header).toContain(fwd(t))
+    expect(fwd(header)).toContain(fwd(t))
     expect(tree).toBe(TREE_FOLDER)
   }, 30000)
 
@@ -1597,8 +1565,8 @@ describe("--tree output", () => {
     const { output, exitCode } = await run(["clone", "nrjdalal/picksuite", t, "--tree"])
     expect(exitCode).toBe(0)
     const { header, tree } = parseTreeOutput(output)
-    expect(header).toContain(fwd(t))
-    expectTree(tree, TREE_REPO_MAIN)
+    expect(fwd(header)).toContain(fwd(t))
+    expect(tree).toBe(TREE_REPO_MAIN)
   }, 30000)
 
   it("no human-readable output with --tree", async () => {
@@ -1619,7 +1587,7 @@ describe("--tree output", () => {
     ])
     expect(exitCode).toBe(0)
     const { header, tree } = parseTreeOutput(output)
-    expect(header).toContain(fwd(t))
+    expect(fwd(header)).toContain(fwd(t))
     expect(tree).toBe(TREE_FOLDER)
     expect(existsSync(resolve(t))).toBe(false)
   }, 30000)
@@ -1629,21 +1597,29 @@ describe("--tree output", () => {
     const { output, exitCode } = await run(["nrjdalal/picksuite", t, "--dry-run", "--tree"])
     expect(exitCode).toBe(0)
     const { header, tree } = parseTreeOutput(output)
-    expect(header).toContain(fwd(t))
-    expectTree(tree, TREE_REPO_MAIN)
+    expect(fwd(header)).toContain(fwd(t))
+    expect(tree).toBe(TREE_REPO_MAIN)
   }, 30000)
 
   it("header uses ./ for relative paths", async () => {
-    const t = target()
-    const { output, exitCode } = await run([
-      "clone",
-      "nrjdalal/picksuite/tree/main/folder",
-      t,
-      "--tree",
-    ])
-    expect(exitCode).toBe(0)
-    const { header } = parseTreeOutput(output)
-    expect(header.startsWith("./")).toBe(true)
+    // A deliberately cwd-relative target (not the absolute os.tmpdir ARTIFACTS)
+    // to exercise the ./ display. A folder pick, so no symlinks are involved, and
+    // `.test-artifacts` is gitignored so it never dirties the checkout.
+    const rel = join(".test-artifacts", "rel-header")
+    rmSync(rel, { recursive: true, force: true })
+    try {
+      const { output, exitCode } = await run([
+        "clone",
+        "nrjdalal/picksuite/tree/main/folder",
+        rel,
+        "--tree",
+      ])
+      expect(exitCode).toBe(0)
+      const { header } = parseTreeOutput(output)
+      expect(header.startsWith("./")).toBe(true)
+    } finally {
+      rmSync(rel, { recursive: true, force: true })
+    }
   }, 30000)
 
   it("blob shows parent dir header and file node", async () => {
@@ -1656,7 +1632,7 @@ describe("--tree output", () => {
     ])
     expect(exitCode).toBe(0)
     const { header, tree } = parseTreeOutput(output)
-    expect(header).toContain(fwd(join(ARTIFACTS, "cli")))
+    expect(fwd(header)).toContain(fwd(join(ARTIFACTS, "cli")))
     expect(tree).toBe("└── file.txt")
   }, 30000)
 
@@ -1670,7 +1646,7 @@ describe("--tree output", () => {
     ])
     expect(exitCode).toBe(0)
     const { header, tree } = parseTreeOutput(output)
-    expect(header).toContain(fwd(join(ARTIFACTS, "cli")))
+    expect(fwd(header)).toContain(fwd(join(ARTIFACTS, "cli")))
     expect(tree).toBe("└── file.txt")
   }, 30000)
 })
@@ -1935,6 +1911,114 @@ describe("interactive mode", () => {
     const { output } = await run(["--help"])
     expect(stripAnsi(output)).toContain("-i, --interactive")
   })
+
+  // A single-file pick never opens the picker (nothing reads keys), so it can
+  // run without a terminal - except `-i` refuses to start outside a TTY. This
+  // shim marks stdout as a TTY and hands over to the built CLI, which keeps the
+  // cases below portable to every OS the suite runs on, unlike a real pty.
+  const shim = join(ARTIFACTS, "tty-shim.mjs")
+  const runTTY = (args: string[]) => run(args, undefined, ["node", shim])
+
+  beforeAll(() => {
+    writeFileSync(
+      shim,
+      [
+        `import { pathToFileURL } from "node:url"`,
+        `process.stdout.isTTY = true`,
+        `await import(pathToFileURL(${JSON.stringify(resolve("dist/index.mjs"))}).href)`,
+      ].join("\n"),
+    )
+  })
+
+  // https://github.com/nrjdalal/gitpick/issues/75 - `-i` used to scandir the
+  // picked file itself and die with ENOTDIR before anything was copied.
+  it("picks a blob URL as a file instead of scanning it", async () => {
+    const t = target()
+    const { output, exitCode } = await runTTY([
+      "nrjdalal/picksuite/blob/main/folder/nested.txt",
+      t,
+      "-i",
+    ])
+    const out = stripAnsi(output)
+    expect(exitCode).toBe(0)
+    expect(out).not.toContain("ENOTDIR")
+    expect(out).toContain("folder/nested.txt is a single file")
+    expect(out).toContain("Copied 1 file")
+    expect(readFileSync(join(t, "nested.txt"), "utf8").trim()).toBe("nested file")
+  }, 30000)
+
+  // Bitbucket/Codeberg `src/...` URLs (and a hand-written `tree/...` one) name a
+  // file with the same URL shape as a folder, so the file is only discovered on
+  // the checkout - the crash was identical there.
+  it("picks a tree URL that resolves to a file", async () => {
+    const t = join(target(), "file.txt")
+    const { output, exitCode } = await runTTY(["nrjdalal/picksuite/tree/main/file.txt", t, "-i"])
+    const out = stripAnsi(output)
+    expect(exitCode).toBe(0)
+    expect(out).not.toContain("ENOTDIR")
+    expect(out).toContain("file.txt is a single file")
+    expect(readFileSync(t, "utf8").trim()).toBe("root file")
+  }, 30000)
+
+  it("--dry-run on a single file copies nothing", async () => {
+    const t = target()
+    const { output, exitCode } = await runTTY([
+      "nrjdalal/picksuite/blob/main/file.txt",
+      t,
+      "-i",
+      "--dry-run",
+    ])
+    expect(exitCode).toBe(0)
+    expect(stripAnsi(output)).toContain("file.txt is a single file")
+    expect(existsSync(t)).toBe(false)
+  }, 30000)
+
+  it("refuses to overwrite an existing file, then overwrites with -o", async () => {
+    const t = target()
+    mkdirSync(t, { recursive: true })
+    writeFileSync(join(t, "file.txt"), "keep me")
+
+    const first = await runTTY(["nrjdalal/picksuite/blob/main/file.txt", t, "-i"])
+    expect(first.exitCode).toBe(1)
+    expect(stripAnsi(first.output)).toContain("The target file exists")
+    expect(readFileSync(join(t, "file.txt"), "utf8")).toBe("keep me")
+
+    const second = await runTTY(["nrjdalal/picksuite/blob/main/file.txt", t, "-i", "-o"])
+    expect(second.exitCode).toBe(0)
+    expect(readFileSync(join(t, "file.txt"), "utf8").trim()).toBe("root file")
+
+    writeFileSync(join(t, "file.txt"), "keep me")
+    const third = await runTTY(["nrjdalal/picksuite/blob/main/file.txt", t, "-i", "-f"])
+    expect(third.exitCode).toBe(0)
+    expect(readFileSync(join(t, "file.txt"), "utf8").trim()).toBe("root file")
+  }, 90000)
+
+  it("--tree on a single file prints just the file", async () => {
+    const t = target()
+    const { output, exitCode } = await runTTY([
+      "nrjdalal/picksuite/blob/main/file.txt",
+      t,
+      "-i",
+      "--tree",
+    ])
+    const out = stripAnsi(output)
+    expect(exitCode).toBe(0)
+    expect(out).toContain(TREE_BLOB_FILE)
+    expect(out).not.toContain("is a single file")
+  }, 30000)
+
+  it("-q on a single file prints nothing", async () => {
+    const t = target()
+    const { output, exitCode } = await runTTY([
+      "nrjdalal/picksuite/blob/main/file.txt",
+      t,
+      "-i",
+      "-q",
+    ])
+    expect(exitCode).toBe(0)
+    expect(stripAnsi(output).trim()).toBe("")
+    expect(readFileSync(join(t, "file.txt"), "utf8").trim()).toBe("root file")
+  }, 30000)
 })
 
 // ---------------------------------------------------------------------------
