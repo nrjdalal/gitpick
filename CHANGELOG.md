@@ -1,5 +1,11 @@
 # Changelog
 
+## v6.1.3 (2026-12-30)
+
+- On Windows, a pick keeps the links of a repo where links can be made, whatever git's own setting is.
+- On Windows, `--commit` commits a file that took the place of a link as a file.
+- On Windows, a `--fast` pick of one file tries again when another program holds that file for a moment, such as a second pick of it. (#74)
+
 ## v6.1.2 (2026-12-30)
 
 - A pick follows a link only when it stays inside the repo. A folder pick still copies every link as it is. A `.gitpickignore` that is a link leading outside is not used, with a warning.

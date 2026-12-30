@@ -175,7 +175,7 @@ Three cases where a `--fast` pick can differ from a clone (all are how every arc
 
 - **`.gitattributes` `export-ignore` / `export-subst`**: host archives honor these (they omit paths / expand keywords); a clone does not. Common in PHP/Composer repos.
 - **`core.autocrlf` on Windows**: archives store blobs verbatim (LF); a clone would CRLF-normalize.
-- **Symlink-hostile Windows**: `--fast` warns and skips a symlink it can't create; a clone may fail or write git's text stub instead, and skips the link with a warning when only the target can't hold it.
+- **Symlink-hostile Windows**: `--fast` warns and skips a symlink it can't create; a clone warns and copies a text file that holds the link's target instead, and skips the link with a warning when only the target can't hold it.
 
 `--recursive` (submodules) always uses a clone.
 

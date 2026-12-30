@@ -12,6 +12,20 @@ import { tempName } from "@/utils/temp-name"
 const gitReason = (err: any) =>
   err?.stderr?.trim() || err?.stdout?.trim() || err?.message || "git failed"
 
+// True when a link can be made in `dir`, which on Windows takes a right and a disk
+// that holds links.
+const canLink = async (dir: string) => {
+  const probe = path.join(dir, tempName(".gitpick-link-"))
+  try {
+    await fs.promises.symlink("target", probe, "file")
+  } catch {
+    return false
+  }
+  // The commit goes on when Windows holds the probe for a moment.
+  await fs.promises.rm(probe, { force: true, maxRetries: 3 }).catch(() => {})
+  return true
+}
+
 // Optionally turn the freshly-cloned output into a git repo, and (with
 // `--commit <msg>` or `--auto-commit`) create an initial commit. Committing
 // implies `--init`. Any git failure is surfaced but never undoes the
@@ -81,7 +95,12 @@ export const initGitRepo = async (
     // that rode along in the clone can't abort staging of files the user
     // explicitly asked to pick. git reads a name as a pattern, so a file named "*"
     // would add every file: `--literal-pathspecs` takes each name as it is.
-    const add = (...args: string[]) => git("--literal-pathspecs", "add", "--force", ...args)
+    // With links off, as git often is on Windows, a file that replaced a link is staged
+    // as a link. Links stay off where none can be made: there a link is a text file.
+    const links =
+      process.platform === "win32" && (await canLink(repoPath)) ? ["-c", "core.symlinks=true"] : []
+    const add = (...args: string[]) =>
+      git(...links, "--literal-pathspecs", "add", "--force", ...args)
     if (isFile) {
       await add("--", path.basename(targetPath))
     } else {

@@ -1469,6 +1469,28 @@ describe("integrity — .git exclusion, symlinks, content", () => {
   it("folder/deep/file.txt content", () => {
     expect(readFileSync(join(repoDir, "folder/deep/file.txt"), "utf-8").trim()).toBe("deep file")
   })
+
+  it.skipIf(process.platform !== "win32")(
+    "keeps symlinks when git's own config turns them off",
+    async () => {
+      const gitConfig = resolve(ARTIFACTS, "cli", "no-symlinks.gitconfig")
+      writeFileSync(gitConfig, "[core]\n\tsymlinks = false\n")
+      const before = process.env.GIT_CONFIG_GLOBAL
+      process.env.GIT_CONFIG_GLOBAL = gitConfig
+      try {
+        const t = target()
+        const { exitCode } = await run(["clone", "nrjdalal/picksuite", t])
+        expect(exitCode).toBe(0)
+        expect(readlinkSync(join(t, "symlink.txt"))).toBe("file.txt")
+        expect(readlinkSync(join(t, "symdir"))).toBe("folder")
+        expect(readFileSync(join(t, "symdir", "nested.txt"), "utf-8").trim()).toBe("nested file")
+      } finally {
+        if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
+        else process.env.GIT_CONFIG_GLOBAL = before
+      }
+    },
+    30000,
+  )
 })
 
 // =====================================================================

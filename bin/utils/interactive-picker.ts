@@ -231,7 +231,7 @@ function setSelected(node: TreeNode, value: boolean) {
 
 function resolveSymlinkPath(symlinkPath: string, linkTarget: string): string {
   const symlinkDir = symlinkPath.includes("/") ? symlinkPath.split("/").slice(0, -1).join("/") : ""
-  const rawTarget = linkTarget.replace(/\/$/, "")
+  const rawTarget = linkTarget.split(path.sep).join("/").replace(/\/$/, "")
   const resolved = symlinkDir ? `${symlinkDir}/${rawTarget}` : rawTarget
   const parts = resolved.split("/")
   const normalized: string[] = []
