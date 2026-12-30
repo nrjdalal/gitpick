@@ -21,7 +21,8 @@ const canLink = async (dir: string) => {
   } catch {
     return false
   }
-  await fs.promises.rm(probe, { force: true })
+  // The commit goes on when Windows holds the probe for a moment.
+  await fs.promises.rm(probe, { force: true, maxRetries: 3 }).catch(() => {})
   return true
 }
 
