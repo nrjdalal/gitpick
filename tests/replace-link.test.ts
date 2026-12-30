@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 import { clearLinks, copyDir, createCopyContext } from "../bin/utils/copy-dir"
+import { initGitRepo } from "../bin/utils/init-git-repo"
 
 const CLI = ["node", resolve("dist/index.mjs")]
 const POSIX = process.platform !== "win32"
@@ -143,6 +144,30 @@ describe("a second pick replaces a link of the first", () => {
       "100644 folder/new.txt",
       "100644 same.txt",
     ])
+  })
+
+  it("with --commit where no link can be made, which keeps the link", async () => {
+    const target = join(root, "picks", "no-links")
+    write(target, { "note.txt": "note" })
+    fs.symlinkSync("note.txt", join(target, "link"), "file")
+    git(target, "init", "-q", "-b", "main")
+    git(target, "config", "core.symlinks", "false")
+    git(target, "config", "user.name", "test")
+    git(target, "config", "user.email", "test@gitpick.dev")
+    git(target, "add", "-A")
+    git(target, "commit", "-q", "-m", "link")
+    fs.rmSync(join(target, "link"))
+    write(target, { link: "other.txt" })
+    const symlink = spyOn(fs.promises, "symlink").mockRejectedValue(
+      Object.assign(new Error("EPERM"), { code: "EPERM" }),
+    )
+    try {
+      await initGitRepo(target, { commit: "next", quiet: true }, ["link"])
+    } finally {
+      symlink.mockRestore()
+    }
+    expect(git(target, "ls-tree", "HEAD", "link").toString()).toStartWith("120000 ")
+    expect(git(target, "show", "HEAD:link").toString()).toBe("other.txt")
   })
 
   it.skipIf(!POSIX)("with --watch", async () => {

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -13,13 +12,6 @@ type Link = [name: string, file: string, text: Buffer]
 // of the repo whatever git's own setting is.
 export const LINKS_AS_FILES = ["-c", "core.symlinks=false"]
 
-// True when `text` is what git stored under `id`.
-const isBlob = (text: Buffer, id: string) =>
-  createHash(id.length === 40 ? "sha1" : "sha256")
-    .update(`blob ${text.length}\0`)
-    .update(text)
-    .digest("hex") === id
-
 // Make the links of a clone that git wrote as files. A file stays when it holds
 // something else ("A" and "a" are one file on Windows), or when the link cannot be
 // made, with a warning for one in `picked`, the path of the pick.
@@ -28,6 +20,15 @@ export const makeCloneLinks = async (repoDir: string, picked = "", recursive = f
     spawn("git", ["ls-files", "-s", "-z", ...more], { cwd: repoDir })
   // git before 2.36 lists no submodule this way, so their links stay files there.
   const { stdout } = await (recursive ? list("--recurse-submodules").catch(() => list()) : list())
+
+  // Loaded here, since every pick pays for an import at the top.
+  const { createHash } = await import("node:crypto")
+  // True when `text` is what git stored under `id`.
+  const isBlob = (text: Buffer, id: string) =>
+    createHash(id.length === 40 ? "sha1" : "sha256")
+      .update(`blob ${text.length}\0`)
+      .update(text)
+      .digest("hex") === id
 
   // Read every file before the first link is made, so no path here goes through a link.
   const links: Link[] = []
