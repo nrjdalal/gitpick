@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, mock } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test"
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -236,5 +236,25 @@ describe("fetchRawBlob — fetch handling", () => {
     expect(readFileSync(target, "utf8")).toBe("data")
     expect(readdirSync(dir).filter((f) => f.includes(".part"))).toHaveLength(0)
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("renames again on Windows while the target is held", async () => {
+    globalThis.fetch = mock(async () => new Response("data")) as unknown as typeof fetch
+    const dir = tmp()
+    const target = join(dir, "out.txt")
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+    const held = Object.assign(new Error("held"), { code: "EPERM" })
+    const rename = spyOn(fs.promises, "rename")
+    rename.mockRejectedValueOnce(held).mockRejectedValueOnce(held)
+    try {
+      Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+      expect(await fetchRawBlob(cfg(), target)).not.toBeNull()
+      expect(rename).toHaveBeenCalledTimes(3)
+      expect(readFileSync(target, "utf8")).toBe("data")
+    } finally {
+      Object.defineProperty(process, "platform", platform)
+      rename.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
