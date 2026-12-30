@@ -181,7 +181,8 @@ export const cloneAction = async (
     await clearLinks(path.dirname(targetPath), path.basename(targetPath))
   if (sourceStat.isDirectory()) {
     await fs.promises.mkdir(targetPath, { recursive: true })
-    files = await copyDir(sourcePath, targetPath, createCopyContext(sourcePath, tempDir))
+    const context = { ...createCopyContext(sourcePath, tempDir), ownSrc: true }
+    files = await copyDir(sourcePath, targetPath, context)
   } else {
     await fs.promises.mkdir(path.dirname(targetPath), {
       recursive: true,

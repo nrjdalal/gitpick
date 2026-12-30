@@ -4,7 +4,7 @@ import fs from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
-import { clearLinks, copyDir } from "../bin/utils/copy-dir"
+import { clearLinks, copyDir, createCopyContext } from "../bin/utils/copy-dir"
 
 const CLI = ["node", resolve("dist/index.mjs")]
 const POSIX = process.platform !== "win32"
@@ -388,13 +388,36 @@ it("clearLinks takes a path with / on every system", async () => {
   expect(fs.readFileSync(join(dir, "own", "new.txt"), "utf8")).toBe("mine")
 })
 
-describe.skipIf(!POSIX)("copyDir and links", () => {
+it.skipIf(!POSIX)(
+  "copyDir keeps every file and link when the target is the source by another path",
+  async () => {
+    const dir = join(root, `same-${count++}`)
+    const src = join(dir, "src")
+    write(src, { "file.txt": "file", "folder/file.txt": "file" })
+    fs.symlinkSync("file.txt", join(src, "link"))
+    fs.symlinkSync("../file.txt", join(src, "folder/link"))
+    fs.symlinkSync("nowhere", join(src, "folder/broken"))
+    const before = read(src)
+    fs.symlinkSync(src, join(dir, "out"))
+    const files = await copyDir(src, join(dir, "out"))
+    expect(read(src)).toEqual(before)
+    expect(files.toSorted()).toEqual(Object.keys(before).toSorted())
+  },
+)
+
+describe.skipIf(!POSIX).each([
+  ["GitPick's own folder", true],
+  ["any other folder", false],
+])("copyDir and links, from %s", (_, ownSrc) => {
+  const copy = (src: string, dest: string) =>
+    copyDir(src, dest, { ...createCopyContext(src), ownSrc })
+
   it("replaces an older file, folder or link by the name of a link", async () => {
     const dir = join(root, `older-${count++}`)
     write(dir, { "src/text.txt": "text", "out/a": "old", "out/b/old.txt": "old" })
     fs.symlinkSync("old", join(dir, "out", "c"))
     for (const name of ["a", "b", "c"]) fs.symlinkSync("text.txt", join(dir, "src", name))
-    const files = await copyDir(join(dir, "src"), join(dir, "out"))
+    const files = await copy(join(dir, "src"), join(dir, "out"))
     expect(files.sort()).toEqual(["a", "b", "c", "text.txt"])
     const link = "-> text.txt"
     expect(read(join(dir, "out"))).toEqual({ a: link, b: link, c: link, "text.txt": "text" })
@@ -435,7 +458,7 @@ describe.skipIf(!POSIX)("copyDir and links", () => {
         fs.symlinkSync(join(own, "note.txt"), join(dir, "src", `f-${name}`))
       }
       const out = join(dir, "out")
-      const pick = () => withoutCase(out, () => copyDir(join(dir, "src"), out))
+      const pick = () => withoutCase(out, () => copy(join(dir, "src"), out))
       if (kind === "an earlier pick") await pick()
       const { files, warnings } = await pick()
       expect(read(own)).toEqual({ "note.txt": "mine" })
@@ -461,7 +484,7 @@ describe.skipIf(!POSIX)("copyDir and links", () => {
     fs.mkdirSync(out)
     fs.symlinkSync(join(own, "note.txt"), join(out, "a"))
     fs.symlinkSync(own, join(out, "b"))
-    await withoutCase(out, () => copyDir(join(dir, "src"), out))
+    await withoutCase(out, () => copy(join(dir, "src"), out))
     expect(read(own)).toEqual({ "note.txt": "mine" })
     expect(read(out)).toEqual({ a: "new", "b/note.txt": "new" })
   })
@@ -476,7 +499,7 @@ describe.skipIf(!POSIX)("copyDir and links", () => {
       fs.symlinkSync(join(dir, "own"), join(dir, "src", name))
     }
     const out = join(dir, "out")
-    const { warnings } = await withoutCase(out, () => copyDir(join(dir, "src"), out))
+    const { warnings } = await withoutCase(out, () => copy(join(dir, "src"), out))
     expect(fs.readdirSync(join(dir, "own"))).toEqual([])
     expect(read(out)).toEqual(Object.fromEntries(names.map((n) => [`${n}/link`, "-> note.txt"])))
     expect(warnings.length).toBe(10)
@@ -489,7 +512,7 @@ describe.skipIf(!POSIX)("copyDir and links", () => {
     for (const name of [...names, ...names.map((n) => n.toUpperCase())])
       fs.symlinkSync("note.txt", join(dir, "src", name))
     const out = join(dir, "out")
-    const { files, warnings } = await withoutCase(out, () => copyDir(join(dir, "src"), out))
+    const { files, warnings } = await withoutCase(out, () => copy(join(dir, "src"), out))
     expect(files.length).toBe(10)
     expect(warnings.length).toBe(10)
   })

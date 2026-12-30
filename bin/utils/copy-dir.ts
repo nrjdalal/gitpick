@@ -11,13 +11,15 @@ export type CopyContext = {
   srcRoot: string
   repoRoot: string
   links: [src: string, dest: string][]
+  ownSrc?: boolean
 }
 
 // Anchor a `.gitpickignore` matcher at `root` so paths are excluded relative
 // to it. Callers that copy several picks under one root build this once and
 // thread it into each copyTree call (and their own top-level file handling) so
 // a single root-level ignore file governs every copy the same way. `repoRoot` is
-// the folder no link is followed out of, when that is wider than `root`.
+// the folder no link is followed out of, when that is wider than `root`. A caller
+// whose `root` is GitPick's own temp folder can set `ownSrc`, see copyTree.
 export const createCopyContext = (root: string, repoRoot: string = root): CopyContext => ({
   matcher: loadIgnore(root, repoRoot),
   srcRoot: root,
@@ -55,12 +57,14 @@ export const copyTree = async (
   })
   await fs.promises.mkdir(dest, { recursive: true })
 
-  // The links that stand in the target. One by the name of an entry goes now. Any
-  // other can still be in the way, on a disk that does not tell letter case apart.
+  // The links that stand in the target. One by the name of an entry goes now, but only
+  // for `ownSrc`: any other `src` can be `dest` by another path, and its links are still
+  // to be read. A link that stays can be in the way by a name in other letter case.
   const older = new Set<string>()
   for (const entry of await fs.promises.readdir(dest, { withFileTypes: true }))
     if (entry.isSymbolicLink()) older.add(entry.name)
-  for (const { name } of entries) if (older.delete(name)) await clearLinks(dest, name)
+  if (context.ownSrc)
+    for (const { name } of entries) if (older.delete(name)) await clearLinks(dest, name)
 
   const files: string[] = []
   for (const entry of entries) {
