@@ -1,5 +1,22 @@
 # Changelog
 
+## v6.1.2 (2026-12-30)
+
+- A pick follows a link only when it stays inside the repo. A folder pick still copies every link as it is. A `.gitpickignore` that is a link leading outside is not used, with a warning.
+- A file or folder whose name is not valid UTF-8 is skipped.
+- `-o`, `-f` and `--watch` write a file or a folder in place of a link by its name, and what the link leads to stays as it is. To pick a folder into one that you made a link, type the target.
+- `--fast` unpacks an archive only inside its own folder, and makes the links last.
+- With `-r`, the token goes to submodules of the same owner alone.
+- `--commit` takes each picked name as it is written, so a file named `*` adds itself alone.
+- On Windows, GitPick finds git in the absolute folders of `PATH` alone. A `git.cmd` or a `git.bat` works too.
+- `--watch` starts no sync while one still runs.
+- With `--watch`, a sync that fails stops GitPick with one error line.
+- `-i` on a local folder also stops when the target is a link to that folder, or to one inside it.
+- On Windows, a link to a folder of the repo is made as a folder link.
+- On Windows, `-i` on a local folder copies a link that has a full path, or that leads out of that folder, as a file link.
+- `-i` with the address of one file picks that file, and `-f` works with `-i` on a remote repo. (#75, #77)
+- A link that the target folder can't hold is skipped with a warning, and the rest is copied. (#72)
+
 ## v6.1.1 (2026-07-04)
 
 - Fix `bun install` failing with "fatal: not a git repository" when there's no `.git` (a zip download or a git-dependency install): the `prepare` hook now skips lefthook cleanly (`|| exit 0`) instead of failing the whole install.
